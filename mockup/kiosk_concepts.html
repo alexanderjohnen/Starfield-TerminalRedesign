@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kiosk Concepts</title>
+<style>
+:root{--bg:#a9aeac;--panel:rgba(225,236,233,.8);--ink:#2f4543;--row:#2f3837;--rowhi:#667a74;--lock:#0f1211;--line:#5c6e6a;--bar:#232a29}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 16px;background:#1b1f1e;color:#cfd8d5;font:14px/1.4 system-ui,sans-serif}
+h2{font-weight:600;margin:34px auto 4px;max-width:960px}
+h3{font-weight:500;margin:18px auto 6px;max-width:960px;color:#9fb0ab;font-size:14px}
+p.n{max-width:960px;margin:0 auto 10px;color:#9fb0ab}
+.wrap{width:960px;height:540px;margin:0 auto}
+.screen{position:relative;width:1920px;height:1080px;transform:scale(.5);transform-origin:0 0;background:var(--bg);
+ background-image:linear-gradient(rgba(0,0,0,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(0,0,0,.06) 1px,transparent 1px);background-size:28px 28px;overflow:hidden;border-radius:12px}
+.title{position:absolute;top:36px;left:0;right:0;text-align:center;font-size:56px;color:var(--ink)}
+.bar{position:absolute;left:0;right:0;bottom:0;height:90px;background:var(--bar)}
+.area{position:absolute;left:160px;right:110px;top:190px;bottom:140px;display:flex;gap:14px}
+.box{background:var(--panel);border-radius:8px}
+
+/* ---------- Concept 1: list on a white panel ---------- */
+.lbox{width:560px;flex:none;padding:14px;display:flex;flex-direction:column;gap:6px;position:relative}
+.lbox.solo{width:900px}
+.row{flex:1;min-height:0;max-height:96px;background:var(--row);color:#e8efed;font-size:22px;display:flex;align-items:center;padding:0 20px;border-radius:4px;justify-content:space-between}
+.row.hi{background:var(--rowhi)}
+.row.lock{background:var(--lock)}
+.row.s{font-size:18px;max-height:none;flex:none;height:50px;padding:0 14px}
+.lbox.fit{align-self:flex-start}
+.tbox{flex:1;padding:24px 28px;color:var(--ink);font-size:22px;line-height:1.35;overflow:hidden;position:relative}
+.tbox p{margin:0 0 14px}
+.sb{position:absolute;right:8px;top:14px;bottom:14px;width:8px;background:rgba(0,0,0,.12);border-radius:4px}
+.sb i{position:absolute;left:0;right:0;top:0;height:35%;background:var(--line);border-radius:4px}
+.lock svg{width:22px;height:26px;fill:#e8efed}
+
+/* ---------- Concept 2: big text, dropdown ---------- */
+.big{position:absolute;left:160px;right:110px;top:190px;bottom:140px;padding:0}
+.head{height:76px;display:flex;align-items:center;justify-content:space-between;padding:0 18px 0 28px;border-bottom:1px solid rgba(47,69,67,.22);color:var(--ink)}
+.head b{font-weight:600;font-size:30px}
+.head .cnt{font-size:18px;opacity:.65;margin-right:14px}
+.sel{display:flex;align-items:center;background:var(--row);color:#e8efed;border-radius:6px;height:50px;padding:0 8px 0 18px;gap:14px;font-size:22px}
+.sel.open{background:var(--rowhi)}
+.sel .arr{width:36px;height:36px;border-radius:4px;background:rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center}
+.sel .arr svg{width:18px;height:18px;fill:#e8efed;transition:none}
+.sel.open .arr svg{transform:rotate(180deg)}
+.body{position:absolute;left:28px;right:40px;top:100px;bottom:20px;color:var(--ink);font-size:26px;line-height:1.4;overflow:hidden}
+.body p{margin:0 0 16px}
+.drop{position:absolute;right:18px;top:68px;width:620px;background:var(--panel);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:5px;box-shadow:0 10px 30px rgba(0,0,0,.35);backdrop-filter:blur(8px);background:rgba(232,240,238,.96)}
+.drop .row{flex:none;height:46px;font-size:20px;padding:0 16px}
+.drop .row.hi{background:var(--rowhi)}
+.drop .sbx{position:absolute;right:4px;top:10px;bottom:10px;width:6px;background:rgba(0,0,0,.12);border-radius:3px}
+.drop .sbx i{position:absolute;left:0;right:0;top:0;height:40%;background:var(--line);border-radius:3px}
+.hint{position:absolute;bottom:14px;right:28px;font-size:18px;color:var(--ink);opacity:.6}
+
+.dfoot{flex:none;display:flex;align-items:center;justify-content:space-between;margin-top:4px;padding-top:8px;border-top:1px solid rgba(47,69,67,.22)}
+.xbtn{display:inline-flex;align-items:center;gap:10px;background:rgba(47,69,67,.16);color:var(--ink);border-radius:4px;height:40px;padding:0 14px;font-size:18px;font-weight:600}
+.xbtn svg{width:20px;height:20px;fill:none;stroke:var(--ink);stroke-width:2.2}
+.dfoot .cnt{font-size:16px;color:var(--ink);opacity:.6}
+.drop.full{left:18px;right:18px;top:68px;bottom:18px;width:auto}
+.drop.full .rows{flex:1;min-height:0;display:flex;flex-direction:column;gap:5px;overflow:hidden;padding-right:14px}
+.drop.full .row{height:58px;font-size:22px}
+</style></head><body>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="lk" viewBox="0 0 22 26"><path d="M5 11V7a6 6 0 0 1 12 0v4h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V13a2 2 0 0 1 2-2zm3 0h6V7a3 3 0 0 0-6 0z"/></symbol>
+<symbol id="ch" viewBox="0 0 18 18"><path d="M2 5l7 8 7-8z"/></symbol>
+</defs></svg>
+
+<h2>Concept 1 &ndash; list on a light panel</h2>
+<p class="n">The list gets the same light, translucent panel as the text box. Rows are inset by 14&nbsp;px and slightly smaller. With 1&ndash;2 entries the panel itself stays full height, so the left side never looks empty.</p>
+
+<h3>1 entry + text</h3>
+<div class="wrap"><div class="screen"><div class="title">Test 2: 1 entries + text</div>
+ <div class="area">
+  <div class="box lbox"><div class="row hi">Welcome to New Atlantis</div><div style="flex:1"></div></div>
+  <div class="box tbox"><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p></div>
+ </div><div class="bar"></div></div></div>
+
+<h3>3 entries + text (rows capped to 3-entry height, panel stays full height)</h3>
+<div class="wrap"><div class="screen"><div class="title">Test 4: 3 entries + text</div>
+ <div class="area">
+  <div class="box lbox">
+   <div class="row hi" style="flex:none;height:140px">Welcome to New Atlantis</div>
+   <div class="row" style="flex:none;height:140px">Our Shared History</div>
+   <div class="row lock" style="flex:none;height:140px">Corporate Directory<svg><use href="#lk"/></svg></div>
+  </div>
+  <div class="box tbox"><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p></div>
+ </div><div class="bar"></div></div></div>
+
+<h3>12 entries + text</h3>
+<div class="wrap"><div class="screen"><div class="title">Test 14: 12 entries + text</div>
+ <div class="area">
+  <div class="box lbox">
+   <div class="row s hi">Welcome to New Atlantis 1</div><div class="row s">Our Shared History 2</div>
+   <div class="row s lock">Corporate Directory 3<svg><use href="#lk"/></svg></div><div class="row s">Other Buildings and Services 4</div>
+   <div class="row s">Transit Map 5</div><div class="row s">Security Notices 6</div><div class="row s">Restricted Archive 7</div>
+   <div class="row s">Events Calendar 8</div><div class="row s">Welcome to New Atlantis 9</div><div class="row s">Our Shared History 10</div>
+   <div class="row s">Corporate Directory 11</div><div class="row s">Other Buildings and Services 12</div>
+  </div>
+  <div class="box tbox"><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p><div class="sb"><i></i></div></div>
+ </div><div class="bar"></div></div></div>
+
+<h3>List only (no text), 3 entries &ndash; same panel, centred</h3>
+<div class="wrap"><div class="screen"><div class="title">Test 12: 3 entries</div>
+ <div class="area" style="justify-content:center">
+  <div class="box lbox solo fit" style="margin-top:110px">
+   <div class="row hi" style="flex:none;height:110px">Welcome to New Atlantis</div>
+   <div class="row" style="flex:none;height:110px">Our Shared History</div>
+   <div class="row lock" style="flex:none;height:110px">Corporate Directory<svg><use href="#lk"/></svg></div>
+  </div>
+ </div><div class="bar"></div></div></div>
+
+
+<h2>Concept 2 &ndash; full-size text, list in a dropdown</h2>
+<p class="n">The text box takes the whole area. A header strip shows the current entry as a button with an arrow; clicking it (or pressing Enter / D-pad down) opens the list as an overlay. Selecting an entry closes it and swaps the text. Locked entries show the lock inside the dropdown.</p>
+
+<h3>Closed</h3>
+<div class="wrap"><div class="screen"><div class="title">Test 4: 3 entries + text</div>
+ <div class="box big">
+  <div class="head"><b>Welcome to New Atlantis</b><div style="display:flex;align-items:center"><span class="cnt">1 / 3</span><div class="sel"><span>Welcome to New Atlantis</span><span class="arr"><svg><use href="#ch"/></svg></span></div></div></div>
+  <div class="body"><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p></div>
+ </div><div class="bar"></div></div></div>
+
+<h3>Open (3 entries)</h3>
+<div class="wrap"><div class="screen"><div class="title">Test 4: 3 entries + text</div>
+ <div class="box big">
+  <div class="head"><b>Welcome to New Atlantis</b><div style="display:flex;align-items:center"><span class="cnt">1 / 3</span><div class="sel open"><span>Welcome to New Atlantis</span><span class="arr"><svg><use href="#ch"/></svg></span></div></div></div>
+  <div class="body"><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p></div>
+  <div class="drop"><div class="row hi">Welcome to New Atlantis</div><div class="row">Our Shared History</div><div class="row lock">Corporate Directory<svg><use href="#lk"/></svg></div><div class="dfoot"><span class="xbtn"><svg viewBox="0 0 20 20"><path d="M3 8V3h5M17 8V3h-5M3 12v5h5M17 12v5h-5"/></svg>Expand</span><span class="cnt">3 entries</span></div></div>
+ </div><div class="bar"></div></div></div>
+
+<h3>Open (12 entries, scrolls after 8 rows)</h3>
+<div class="wrap"><div class="screen"><div class="title">Test 14: 12 entries + text</div>
+ <div class="box big">
+  <div class="head"><b>Corporate Directory 11</b><div style="display:flex;align-items:center"><span class="cnt">11 / 12</span><div class="sel open"><span>Corporate Directory 11</span><span class="arr"><svg><use href="#ch"/></svg></span></div></div></div>
+  <div class="body"><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p></div>
+  <div class="drop" style="padding-right:22px">
+   <div class="row">Welcome to New Atlantis 1</div><div class="row">Our Shared History 2</div><div class="row lock">Corporate Directory 3<svg><use href="#lk"/></svg></div>
+   <div class="row">Other Buildings and Services 4</div><div class="row">Transit Map 5</div><div class="row">Security Notices 6</div>
+   <div class="row">Restricted Archive 7</div><div class="row hi">Corporate Directory 11</div>
+   <div class="sbx"><i></i></div><div class="dfoot"><span class="xbtn"><svg viewBox="0 0 20 20"><path d="M3 8V3h5M17 8V3h-5M3 12v5h5M17 12v5h-5"/></svg>Expand</span><span class="cnt">12 entries</span></div>
+  </div>
+ </div><div class="bar"></div></div></div>
+
+<h3>Expanded &ndash; list covers the text box (button at bottom left toggles Expand / Collapse)</h3>
+<div class="wrap"><div class="screen"><div class="title">Test 14: 12 entries + text</div>
+ <div class="box big">
+  <div class="head"><b>Corporate Directory 11</b><div style="display:flex;align-items:center"><span class="cnt">11 / 12</span><div class="sel open"><span>Corporate Directory 11</span><span class="arr"><svg><use href="#ch"/></svg></span></div></div></div>
+  <div class="body"><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole.</p></div>
+  <div class="drop full"><div class="rows"><div class="row">Welcome to New Atlantis 1</div><div class="row">Our Shared History 2</div><div class="row lock">Corporate Directory 3<svg><use href="#lk"/></svg></div><div class="row">Other Buildings and Services 4</div><div class="row">Transit Map 5</div><div class="row">Security Notices 6</div><div class="row">Restricted Archive 7</div><div class="row">Events Calendar 8</div><div class="row">Welcome to New Atlantis 9</div><div class="row">Our Shared History 10</div><div class="row hi">Corporate Directory 11</div></div><div class="sbx"><i></i></div><div class="dfoot"><span class="xbtn"><svg viewBox="0 0 20 20"><path d="M8 3v5H3M12 3v5h5M8 17v-5H3M12 17v-5h5"/></svg>Collapse</span><span class="cnt">12 entries</span></div></div>
+ </div><div class="bar"></div></div></div>
+
+<h3>Single entry with text &ndash; no arrow needed, just the text</h3>
+<div class="wrap"><div class="screen"><div class="title">Test 2: 1 entries + text</div>
+ <div class="box big">
+  <div class="head"><b>Welcome to New Atlantis</b></div>
+  <div class="body"><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p></div>
+ </div><div class="bar"></div></div></div>
+
+</body></html>

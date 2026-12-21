@@ -1,0 +1,74 @@
+[size=5][b]Terminal Redesign - Alpha 0.17.2[/b][/size]
+
+[color=#ff5555][size=4][b]EXPERIMENTAL ALPHA - EXPECT PROBLEMS[/b][/size][/color]
+[b]This is an early test version.[/b] It hooks deep into the game's Scaleform UI and may cause glitches, broken menus or [b]crashes[/b]. I suspect (but have not proven) that it can contribute to sporadic crashes: my own setup has a lot of UI mods, so it may also be that. [b]That is exactly why I am releasing it: I need your feedback.[/b] Please do not use it on a playthrough you cannot afford to risk, and back up your saves.
+
+[line]
+
+[size=4][b]What it does[/b][/size]
+Redesigns the in-game terminals: a tablet-style frame, a clean layout and a [b]live picture of the world[/b] behind the terminal instead of a black void.
+
+[list]
+[*][b]Kiosk terminals[/b] (the Genesis terminal lists): text on top, list below, prompt bar with the keys. Tab always means "back".
+[*][b]Database view[/b]: list on the left, details on the right, search (F) and "Mark to Compare" (C). Switches on automatically for lists whose header is in the INI ([i][Database] Headers=[/i], default: Modification Database).
+[*][b]Terminal menu, Mission Board and Research[/b] in the same frame and world picture.
+[*][b]Optional "Terminals + menus" choice[/b]: Data Menu, Missions and Powers in the same terminal look, plus quick keys (F1 Missions, F2 Inventory, F3 Ship, F4 Skills, F19 Powers - changeable in the INI).
+[*][b]Containers opened from a terminal[/b] (NEW in 0.14): mods that open their own container when you pick an option in a terminal (e.g. Techrunner) now show it in the tablet view instead of full screen. Needs Inventory Menu UI Overhaul; TAB goes back to the game.
+[/list]
+
+[size=4][b]Installation (FOMOD)[/b][/size]
+Install with a mod manager (Vortex / MO2). The installer asks which menus get the terminal look (two choices):
+[list]
+[*][b]Terminals only[/b] (recommended): terminals in the world only. The Data Menu, Powers and Missions stay [b]vanilla[/b].
+[*][b]Terminals + menus[/b]: additionally puts the Data Menu, Powers and Missions into the terminal view, and enables the quick keys. Unbind the game's own Quick-* keys if you use them.
+[/list]
+A second page of the installer lets you [b]remove the "STARWARE" lettering[/b] from the bottom edge of the tablet frame (the blue button is centered then).
+[b]Want terminals in the new look, but the Data Menu and co. normal?[/b] Choose "Terminals only".
+Uninstall: remove the mod; nothing in your save depends on it.
+
+[size=4][b]Requirements[/b][/size]
+[list]
+[*]Starfield [b]1.16.244[/b] (the plugin uses version-specific addresses; other versions will not work)
+[*][url=https://www.nexusmods.com/starfield/mods/106]SFSE[/url] (Starfield Script Extender)
+[*][url=https://www.nexusmods.com/starfield/mods/3256]Address Library for SFSE Plugins[/url]
+[/list]
+
+[size=4][b]Compatibility[/b][/size]
+[list]
+[*]No vanilla menu SWF is replaced. Only the kiosk asset library (genesisterminalkiosk_assetlibrary.swf) is overridden, so other mods that change it will conflict. Menu mods such as Compact Mission Menu should keep working, because the terminal look is added to the vanilla menus at runtime.
+[*]Works together with the InventoryMenuUIOverhaul / skills mods by the same author: they detect this mod and show their menus in the terminal frame.
+[*]Heavy UI mod lists are the most likely source of trouble. If you crash, please test once without other UI mods.
+[/list]
+
+[size=4][b]Settings[/b][/size]
+[i]Data\SFSE\Plugins\TerminalBgBridge.ini[/i]: delay, fade times, world picture on/off ([i]bTerminalBg[/i]), quick keys, database headers. [i]bTraceUI=1[/i] logs every menu open/close to [i]Documents\My Games\Starfield\SFSE\Logs\Terminal Background Bridge.log[/i] - please attach this log to crash reports.
+
+[size=4][b]Known issues / not fully tested[/b][/size]
+[list]
+[*]Possible crashes (see above). Three suspected crash causes fixed so far: per-frame work ran on the wrong thread (it now runs inside the game's own menu update), a menu pointer could be used after the menu had closed, and (0.17) menus were changed on the game's loading thread right after they were created. None is confirmed to be the only cause.
+[*]Less tested: the Genesis terminal (open, fade-out, desktop button, back with Esc / mouse), the two-step fade-out of the Mission Board, the "Terminals only" install and the vanilla inventory opened from a terminal menu.
+[*]Also not tested yet: the "Terminals only" install together with my other menu mods (Skill Menu UI, Inventory Menu UI Overhaul). From 0.15 they only switch to the terminal look with "Terminals + menus", but this needs their current versions. Please report if your inventory or skills menus are still shrunken.
+[*]Kiosk library changes need a full game restart.
+[/list]
+
+[size=4][b]Technical details[/b][/size]
+[b]Addon SWFs instead of patched menus.[/b] The common way to reskin a menu is to ship a modified copy of its SWF - which breaks every other mod touching that menu. Here the terminal look lives in a separate file, [i]terminaladdon.swf[/i]. The SFSE plugin loads it as a child into the vanilla menu at runtime (Data Menu, Mission Board, Research, Genesis...) and the addon draws the frame and layout around the menu's own content. The vanilla SWFs are untouched, so menu mods keep working. (Starfield's SWFs are ActionScript 3 with no way to add new classes through the usual tools, so the addon is a copy of a tiny vanilla SWF with one class replaced.)
+
+[b]The world picture.[/b] As soon as a menu movie exists, Starfield stops rendering the world - so the terminal has nothing to show behind it. The plugin watches the key that opens a menu and, [i]before[/i] the menu opens, hides the UI like the console does, grabs the game window via DXGI Desktop Duplication, shrinks it to 1/4, blurs and darkens it on the CPU, writes it as a small DDS texture and shows the UI again - all within a few milliseconds. The menu then loads that texture and lays it behind the frame. If a capture fails, the last good picture stays (better than black). Menus opened without a key press use the newest picture of the previous session.
+
+[b]Hotkeys that skip the black frames.[/b] Opening a sub menu through the Data Menu normally flashes black frames. The plugin opens the Data Menu invisibly, holds its open message until the picture is ready, and bridges the gap between menu and sub menu with a short cover (terminalcover.swf).
+
+[b]Threading.[/b] Scaleform must only be touched where the game itself processes the menu. The plugin's heartbeat therefore hooks the game's menu update (behind UI_UpdateMenus) instead of running as a free-floating SFSE task.
+
+[b]Database view.[/b] The vanilla kiosk shows one entry at a time. The database view reads each entry once (only for lists you whitelist in the INI, since "reading" means selecting entries) and builds a split list/detail view with search and compare.
+
+[line]
+
+[size=4][b]Source code and license[/b][/size]
+Open source under [b]GPL-3.0-or-later[/b]. The full source (SFSE plugin in C++, ActionScript for the SWFs, build tools) is in the download as [i]Terminal Redesign - Source 0.17.2[/i]. Contains no Bethesda files or decompiled Bethesda code. Feel free to learn from it; derived works must stay GPL.
+
+[size=4][b]Feedback[/b][/size]
+Please report: what you installed (Terminals only / Terminals + menus), other UI mods, what you did when it broke, and the log file mentioned above. Screenshots of glitches are very welcome.
+
+[size=4][b]Credits[/b][/size]
+Starfield Script Extender team, CommonLibSF, Address Library authors. Starfield (c) Bethesda Softworks.

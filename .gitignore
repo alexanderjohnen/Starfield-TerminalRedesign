@@ -1,0 +1,12 @@
+original/
+reference/
+reference_kiosk/
+reference_lrg/
+reference_assets/
+work/
+build/
+__pycache__/
+bridge/build/
+bridge/.xmake/
+release/stage/
+release/dist/

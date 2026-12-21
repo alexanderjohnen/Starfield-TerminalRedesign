@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kiosk concept: text above list, nav in the prompt bar</title>
+<style>
+:root{--bg:#8f9794;--panel:rgba(225,236,233,.82);--ink:#2f4543;--row:#2f3837;--rowhi:#667a74;--line:#5c6e6a;--bar:#232a29;--chip:#3a4543}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 16px 60px;background:#1b1f1e;color:#cfd8d5;font:14px/1.45 system-ui,sans-serif}
+h1{font-size:20px;max-width:980px;margin:0 auto 6px}
+h2{font-weight:600;font-size:16px;margin:34px auto 6px;max-width:980px}
+p.n{max-width:980px;margin:0 auto 10px;color:#9fb0ab}
+.legend{max-width:980px;margin:6px auto 0;padding:10px 14px;background:#232a29;border-radius:6px;color:#b9c7c3}
+.legend b{color:#e8efed}
+/* real 1920x1080 design space, shown at 50% */
+.wrap{width:960px;height:540px;margin:0 auto}
+.screen{position:relative;width:1920px;height:1080px;transform:scale(.5);transform-origin:0 0;background:var(--bg);
+ background-image:linear-gradient(rgba(0,0,0,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(0,0,0,.06) 1px,transparent 1px);background-size:28px 28px;overflow:hidden;border-radius:12px}
+.title{position:absolute;top:36px;left:0;right:0;text-align:center;font-size:54px;color:var(--ink)}
+.stack{position:absolute;top:130px;left:160px;right:160px;bottom:130px;display:flex;flex-direction:column;gap:14px}
+.box{background:var(--panel);border-radius:8px;padding:24px 30px}
+/* text card */
+.text{flex:none;position:relative;color:var(--ink);font-size:23px;line-height:1.38;overflow:hidden;padding-right:60px}
+.text p{margin:0 0 12px}
+.text .fade{position:absolute;left:0;right:0;bottom:0;height:42px;background:linear-gradient(transparent,rgba(225,236,233,.95))}
+.text .sb{position:absolute;right:20px;top:20px;bottom:20px;width:8px;background:rgba(0,0,0,.12);border-radius:4px}
+.text .sb i{position:absolute;left:0;right:0;top:0;height:40%;background:var(--line);border-radius:4px}
+.text.tall{flex:1}
+.collapsed{flex:none;height:62px;display:flex;align-items:center;justify-content:space-between;padding:0 24px;color:var(--ink);font-size:22px}
+.collapsed .tag{font-size:16px;letter-spacing:.08em;color:#53706b}
+.hint{flex:none;color:#53706b;font-size:20px;letter-spacing:.04em;padding:0 8px}
+/* list */
+.list{flex:1;min-height:0;position:relative;display:flex;flex-direction:column;gap:4px;padding:18px 40px 18px 18px;overflow:hidden}
+.row{flex:none;height:46px;background:var(--row);color:#e8efed;font-size:19px;display:flex;align-items:center;padding:0 16px;border-radius:3px;justify-content:space-between}
+.row.hi{background:var(--rowhi)}.row.lock::after{content:"";width:16px;height:20px;border-radius:3px;background:#e8efed;opacity:.85}
+.list .sb{position:absolute;right:16px;top:18px;bottom:18px;width:8px;background:rgba(0,0,0,.14);border-radius:4px}
+.list .sb i{position:absolute;left:0;right:0;top:0;height:30%;background:var(--line);border-radius:4px}
+.list.solo{position:absolute;top:150px;bottom:150px;left:450px;right:450px}
+/* tiles (overview) */
+.tiles{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(3,1fr);gap:12px;padding:20px}
+.tile{background:var(--row);color:#e8efed;font-size:20px;border-radius:4px;display:flex;align-items:center;justify-content:center;text-align:center;padding:10px}
+.tile.hi{background:var(--rowhi)}
+/* prompt bar: the reserved strip at the bottom */
+.prompt{position:absolute;left:0;right:0;bottom:0;height:96px;background:var(--bar);display:flex;align-items:center;justify-content:flex-end;gap:14px;padding:0 70px 0 70px}
+.prompt .sp{flex:1}
+.pb{display:flex;align-items:center;gap:12px;color:#d8e2df;font-size:20px;letter-spacing:.06em;text-transform:uppercase}
+.key{min-width:44px;height:44px;border:2px solid #9fb0ab;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:17px;color:#d8e2df;padding:0 8px}
+.pb.dim{opacity:.4}
+.pb small{display:block;font-size:13px;opacity:.7;text-align:right;letter-spacing:.04em}
+.pg{color:#9fb0ab;font-size:19px;letter-spacing:.08em}
+.sep{width:2px;height:40px;background:#4a5654}
+.cap{max-width:980px;margin:8px auto 0;color:#9fb0ab}
+.cap b{color:#e8efed}
+</style></head><body>
+<h1>Kiosk concept B: text above, list below, navigation in the prompt bar</h1>
+<p class="n">Real 1920×1080 design space at 50%. Everything that used to be buttons under the list now lives in the prompt bar (the dark strip every terminal background reserves). Keys are placeholders to discuss.</p>
+<div class="legend"><b>Rules:</b> text card on top (vanilla order, “see options below” works again) · list takes the rest and scrolls · <b>text collapse</b> gives the list the full height · list-only keeps our current look · page view is optional and only shows up in the prompt bar when the list is long.</div>
+
+<h2>1 · Text + list, text expanded (default)</h2>
+<div class="wrap"><div class="screen">
+ <div class="title">Docking Services</div>
+ <div class="stack">
+  <div class="box text" style="height:300px">
+   <p>Welcome to the Docking Authority. All arriving vessels must register before departure. Select a service from the options below.</p>
+   <p>Fees are charged per cycle. Unauthorised departures will be reported to Security.</p>
+   <div class="fade"></div><div class="sb"><i></i></div>
+  </div>
+  <div class="hint">▼ OPTIONS</div>
+  <div class="box list">
+   <div class="row hi">Register vessel</div><div class="row">Extend berth</div><div class="row lock">Restricted dock</div>
+   <div class="row">Fuel and supplies</div><div class="row">Cargo manifest</div><div class="row">Customs notices</div>
+   <div class="sb"><i></i></div>
+  </div>
+ </div>
+ <div class="prompt">
+  <div class="pb"><span>Text</span><span class="key">Q</span></div><div class="sep"></div>
+  <div class="pb"><span>Select</span><span class="key">E</span></div>
+  <div class="pb"><span>Back</span><span class="key">TAB</span></div>
+ </div>
+</div></div>
+<div class="cap"><b>Prompt bar:</b> Text ▲/▼ (collapse) · Select · Back. The text card has a fixed share (max about 40% of the height) and scrolls when longer.</div>
+
+<h2>2 · Same terminal, text collapsed → the list gets the room</h2>
+<div class="wrap"><div class="screen">
+ <div class="title">Docking Services</div>
+ <div class="stack">
+  <div class="box collapsed"><span>Welcome to the Docking Authority. All arriving vessels must…</span><span class="tag">TEXT ▼</span></div>
+  <div class="box list">
+   <div class="row hi">Register vessel</div><div class="row">Extend berth</div><div class="row lock">Restricted dock</div>
+   <div class="row">Fuel and supplies</div><div class="row">Cargo manifest</div><div class="row">Customs notices</div>
+   <div class="row">Berth map</div><div class="row">Contact security</div><div class="row">Station rules</div><div class="row">Lost and found</div>
+   <div class="sb"><i></i></div>
+  </div>
+ </div>
+ <div class="prompt">
+  <div class="pb"><span>Text</span><span class="key">Q</span></div><div class="sep"></div>
+  <div class="pb"><span>Select</span><span class="key">E</span></div>
+  <div class="pb"><span>Back</span><span class="key">TAB</span></div>
+ </div>
+</div></div>
+<div class="cap">One line of the text stays visible as a handle (click or Q expands it again). The state is per terminal visit; a nice extra would be “start collapsed when the list has more than N entries”.</div>
+
+<h2>3 · List only (our current design) with many entries, paged</h2>
+<div class="wrap"><div class="screen">
+ <div class="title">Ship Optimization Menu</div>
+ <div class="list box solo">
+  <div class="row hi">Welcome to New Atlantis 1</div><div class="row">Our Shared History 2</div><div class="row lock">Corporate Directory 3</div>
+  <div class="row">Other Buildings and Services 4</div><div class="row">Transit Map 5</div><div class="row">Security Notices 6</div>
+  <div class="row">Restricted Archive 7</div><div class="row">Events Calendar 8</div><div class="row">Welcome to New Atlantis 9</div>
+  <div class="row">Our Shared History 10</div><div class="row">Corporate Directory 11</div><div class="row">Other Buildings and Services 12</div>
+ </div>
+ <div class="prompt">
+  <div class="pb"><span>Scroll view</span><span class="key">V</span></div><div class="sep"></div>
+  <div class="pb"><span class="key">◀ A</span><span class="pg">PAGE 1 / 4</span><span class="key">D ▶</span></div>
+  <div class="pb"><span>Overview</span><span class="key">O</span></div><div class="sep"></div>
+  <div class="pb"><span>Select</span><span class="key">E</span></div>
+  <div class="pb"><span>Back</span><span class="key">TAB</span></div>
+ </div>
+</div></div>
+<div class="cap">Page view, previous/next and overview only appear when the list is longer than one page. In scroll view the first group turns into “Page view V” and the paging controls disappear.</div>
+
+<h2>4 · Overview (tiles) from page view</h2>
+<div class="wrap"><div class="screen">
+ <div class="title">Ship Optimization Menu</div>
+ <div class="stack" style="top:150px;bottom:150px;left:260px;right:260px">
+  <div class="box tiles">
+   <div class="tile hi">Welcome to New Atlantis 1</div><div class="tile">Our Shared History 2</div><div class="tile">Corporate Directory 3</div><div class="tile">Other Buildings 4</div>
+   <div class="tile">Transit Map 5</div><div class="tile">Security Notices 6</div><div class="tile">Restricted Archive 7</div><div class="tile">Events Calendar 8</div>
+   <div class="tile">Welcome to New Atlantis 9</div><div class="tile">Our Shared History 10</div><div class="tile">Corporate Directory 11</div><div class="tile">Other Buildings 12</div>
+  </div>
+ </div>
+ <div class="prompt">
+  <div class="pb"><span>Select</span><span class="key">E</span></div>
+  <div class="pb"><span>Back to list</span><span class="key">TAB</span></div>
+ </div>
+</div></div>
+<div class="cap">Tab closes the overview (as it does now). Nothing sits under the tiles any more, so they can use the freed height.</div>
+
+<h2>5 · Text only (long body), nothing to navigate</h2>
+<div class="wrap"><div class="screen">
+ <div class="title">Safety Notice</div>
+ <div class="stack" style="top:130px;bottom:130px;left:260px;right:260px">
+  <div class="box text tall" style="font-size:25px;padding:34px 70px 34px 40px">
+   <p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole.</p>
+   <p>You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p>
+   <p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole.</p>
+   <div class="fade"></div><div class="sb"><i></i></div>
+  </div>
+ </div>
+ <div class="prompt">
+  <div class="pb"><span>Scroll</span><span class="key">▲▼</span></div><div class="sep"></div>
+  <div class="pb"><span>Back</span><span class="key">TAB</span></div>
+ </div>
+</div></div>
+<div class="cap">The prompt bar shows only what applies: no list, so no Select.</div>
+</body></html>

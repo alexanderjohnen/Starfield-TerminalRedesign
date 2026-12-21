@@ -1,0 +1,2658 @@
+      // ======================================================================
+      // Layout-Schicht (Terminal-Redesign), Konzept B. Stage = 1920 x 1080.
+      // Modus: B = nur Text, A = Textkarte oben + Liste darunter, D = nur Liste.
+      // Navigation (Text ein/aus, Seiten-/Scroll-Ansicht, Seiten, Uebersicht)
+      // sitzt links neben dem Back-Button in der Promptleiste. Die Buttons
+      // dort sind selbst gezeichnet (geschlossener Rahmen aus gefuellten
+      // Flaechen: 4 Kanten + 4 Viertelringe, drawRoundRect-Linien fehlen in
+      // dieser Scaleform-Version auf langen Strecken).
+      // ======================================================================
+      private static const KV_LEFT:Number = 160;
+
+      private static const KV_RIGHT:Number = 1810;
+
+      private static const KV_TOP:Number = 181;
+
+      private static const KV_BOTTOM:Number = 941;
+
+      private static const KV_CX:Number = 982;
+
+      private static const KV_GAP:Number = 14;
+
+      private static const KV_SBW:Number = 8;
+
+      private static const KV_PAD:Number = 28;
+
+      private static const KV_COL_W:Number = 1100;
+
+      private static const KV_LIST_D_W:Number = 1000;
+
+      private static const KV_PANEL_PAD:Number = 14;
+
+      private static const KV_A_ROW:Number = 46;
+
+      private static const KV_A_GAP:Number = 5;
+
+      private static const KV_D_ROW:Number = 50;
+
+      private static const KV_D_GAP:Number = 8;
+
+      private static const KV_D_MAX_ROW:Number = 150;
+
+      private static const KV_TILE_GAP:Number = 8;
+
+      private static const KV_TILE_MIN:Number = 46;
+
+      private static const KV_TILE_COLS:int = 4;
+
+      private static const KV_CARD_MIN:Number = 110;
+
+      private static const KV_CARD_FRAC:Number = 0.42;
+
+      private static const KV_CARD_COLL:Number = 62;
+
+      private static const KV_PROMPT_Y:Number = 989;
+
+      private static const KV_PROMPT_R:Number = 1580;
+
+      private static const KV_CHIP_H:Number = 36;
+
+      private static const KV_CHIP_R:Number = 9;
+
+      private static const KV_PROMPT_COL:uint = 14080731;
+
+      private static const KV_PROMPT_HOV:uint = 16777215;
+
+      private static const KV_DB_LW:Number = 560;
+
+      private static const KV_DB_ROW:Number = 54;
+
+      private static const KV_SR_H:Number = 44;
+
+      private var _kvDb:Object = null;
+
+      private var _kvDbKeep:Object = null;
+
+      // prompt actions: list entries labelled "[K] Text" (K = one letter, not used by the kiosk itself)
+      // leave the list and become a prompt bar button with key K; running one clicks the hidden entry
+      // "[K!] Text" = same, but the new page replaces the current one: Back skips it.
+      // "[Home] Text" = list entry that goes back to the first page instead of opening its target.
+      private static const KV_ACT_RESERVED:String = "QBROEFCADWS";
+
+      private var _kvActs:Array = new Array();
+
+      // navigation by stack level (aIcons[n].iParentStackLevel): multi-step back, replaced pages
+      private var _kvRootLvl:int = -1;
+
+      private var _kvCurLvl:int = -1;
+
+      private var _kvBackTo:int = -1;
+
+      private var _kvBackGuard:int = 0;
+
+      private var _kvReplFrom:int = -1;
+
+      private var _kvSkip:Object = new Object();
+
+      private var _kvLastKe:Object = null;
+
+      private var _kvStageKeys:Boolean = false;
+
+      private var _kvSrBg:Shape = null;
+
+      private var _kvSrLab:KioskButtonListEntry = null;
+
+      private var _kvPaged:Boolean = false;
+
+      private var _kvExpanded:Boolean = false;
+
+      private var _kvTextOpen:Boolean = true;
+
+      private var _kvListOpen:Boolean = true;
+
+      private var _kvPage:int = 0;
+
+      private var _kvFit:int = 12;
+
+      private var _kvGeo:Object = null;
+
+      private var _kvMode:String = "A";
+
+      private var _kvPanel:Shape = null;
+
+      private var _kvLTrack:Sprite = null;
+
+      private var _kvLThumb:Sprite = null;
+
+      private var _kvCardX:Number = KV_LEFT;
+
+      private var _kvCardW:Number = 1650;
+
+      private var _kvTextView:Number = 0;
+
+      private var _kvTextTotal:Number = 0;
+
+      private var _kvScroll:Number = 0;
+
+      private var _kvTextFont:Number = 22;
+
+      private var _kvBoxShape:Shape = null;
+
+      private var _kvTrack:Sprite = null;
+
+      private var _kvThumb:Sprite = null;
+
+      private var _kvCollLab:KioskButtonListEntry = null;
+
+      private var _kvCollArrow:Shape = null;
+
+      private var _kvCollHit:Sprite = null;
+
+      private var _kvBarLab:KioskButtonListEntry = null;
+
+      private var _kvBarArrow:Shape = null;
+
+      private var _kvBarHit:Sprite = null;
+
+      private var _kvPrompt:Sprite = null;
+
+      private var _kvPool:Array = new Array();
+
+      private var _kvPromptCur:Array = null;
+
+      private var _kvHover:int = -1;
+
+      private var _kvSettleN:int = 0;
+
+      private var _kvTest:Boolean = false;
+
+      private var _kvTestCall:Boolean = false;
+
+      private var _kvTestStep:int = -1;
+
+      private var _kvKx:Number = 1;
+
+      private var _kvKy:Number = 1;
+
+      private var _kvViewW:Number = 800;
+
+      private var _kvDragOff:Number = 0;
+
+      private function _kvRoot() : DisplayObject
+      {
+         var c:DisplayObject = this.parent;
+         if(c != null && c.parent != null)
+         {
+            return c.parent;
+         }
+         return this.root != null ? this.root : this.stage;
+      }
+
+      private function _kvMeasure() : void
+      {
+         var r:DisplayObject = this._kvRoot();
+         var a:Point = this.globalToLocal(r.localToGlobal(new Point(0,0)));
+         var b:Point = this.globalToLocal(r.localToGlobal(new Point(1000,1000)));
+         this._kvKx = (b.x - a.x) / 1000;
+         this._kvKy = (b.y - a.y) / 1000;
+         if(!(this._kvKx > 0.2 && this._kvKx < 5))
+         {
+            this._kvKx = 1;
+         }
+         if(!(this._kvKy > 0.2 && this._kvKy < 5))
+         {
+            this._kvKy = 1;
+         }
+      }
+
+      private function _kvPlace(param1:DisplayObject, param2:Number, param3:Number) : void
+      {
+         var p:Point = this.globalToLocal(this._kvRoot().localToGlobal(new Point(param2,param3)));
+         param1.scaleX = this._kvKx;
+         param1.scaleY = this._kvKy;
+         param1.x = p.x;
+         param1.y = p.y;
+      }
+
+      private function _kvStyleBar(param1:MovieClip) : void
+      {
+         var bg:DisplayObject = param1.getChildByName("BackgroundBar_mc");
+         var ind:DisplayObject = param1.getChildByName("ScrollIndicator_mc");
+         var first:DisplayObject = null;
+         if(param1.numChildren > 0)
+         {
+            first = param1.getChildAt(0);
+            if(first != bg && first != ind)
+            {
+               first.visible = false;
+            }
+         }
+         if(bg != null)
+         {
+            bg.width = KV_SBW;
+            bg.x -= bg.getBounds(param1).x;
+            bg.transform.colorTransform = new ColorTransform(0,0,0,0.01,47,69,67,0);
+         }
+         if(ind != null)
+         {
+            ind.width = KV_SBW;
+            ind.x -= ind.getBounds(param1).x;
+            ind.transform.colorTransform = new ColorTransform(0,0,0,0.01,47,69,67,0);
+         }
+      }
+
+      private function _kvPickMode(param1:Object) : String
+      {
+         var n:int = param1.aIcons.length;
+         if(param1.kvDb == true)
+         {
+            return "S";
+         }
+         var hasText:Boolean = param1.sBody != null && param1.sBody != "";
+         if(n == 0)
+         {
+            return "B";
+         }
+         if(hasText)
+         {
+            return "A";
+         }
+         return "D";
+      }
+
+      private function _kvFont(param1:Number) : Number
+      {
+         if(param1 >= 200)
+         {
+            return 36;
+         }
+         if(param1 >= 110)
+         {
+            return 30;
+         }
+         if(param1 >= 70)
+         {
+            return 26;
+         }
+         if(param1 >= 45)
+         {
+            return 22;
+         }
+         return 18;
+      }
+
+      private function _kvHasText() : Boolean
+      {
+         return this.KioskData != null && this.KioskData.sBody != null && this.KioskData.sBody != "";
+      }
+
+      private function _kvTotal() : int
+      {
+         return this.KioskData.aIcons.length;
+      }
+
+      private function _kvPageCount() : int
+      {
+         return Math.max(1,Math.ceil(this._kvTotal() / this._kvFit));
+      }
+
+      private function _kvListMode() : Boolean
+      {
+         return this._kvMode == "A" || this._kvMode == "D" || this._kvMode == "S";
+      }
+
+      private function _kvAbsSel() : int
+      {
+         var s:int = this.ButtonList.selectedIndex;
+         if(this._kvExpanded)
+         {
+            return this._kvPage * this._kvFit;
+         }
+         if(this._kvListMode() && this._kvPaged)
+         {
+            return this._kvPage * this._kvFit + s;
+         }
+         return s;
+      }
+
+      // ---------------------------------------------------------------------
+      // Geometrie: Textkarte oben (A/B), Listenpanel darunter (A) bzw. mittig (D).
+      // Die Zeilen fuellen das Panel; mehr Eintraege als hineinpassen ("fit")
+      // werden gescrollt oder seitenweise gezeigt.
+      // ---------------------------------------------------------------------
+      private function _kvGeom() : Object
+      {
+         var g:Object = new Object();
+         var n:int = this._kvTotal();
+         var areaH:Number = KV_BOTTOM - KV_TOP;
+         var isD:Boolean = this._kvMode == "D";
+         var colW:Number = isD ? KV_LIST_D_W : KV_COL_W;
+         var gap:Number = isD ? KV_D_GAP : KV_A_GAP;
+         var minRow:Number = isD ? KV_D_ROW : KV_A_ROW;
+         var cardH:Number = 0;
+         var panelTop:Number = KV_TOP;
+         var availN:Number = 0;
+         var fit:int = 1;
+         var vis:int = 0;
+         var rowH:Number = minRow;
+         var total:Number = 0;
+         var rowW:Number = 0;
+         var zone:Number = KV_GAP + KV_SBW;
+         var hasScroll:Boolean = false;
+         var cols:int = 1;
+         var rows:int = 0;
+         var cnt:int = 0;
+         var vfull:int = 0;
+         var tileW:Number = 0;
+         var gridW:Number = 0;
+         var panelH:Number = 0;
+         var avail:Number = 0;
+         var dy:Number = 0;
+         var sr:Number = 0;
+         g.hasList = false;
+         g.barOn = false;
+         g.cardOn = false;
+         g.cardY = KV_TOP;
+         if(this._kvMode == "B")
+         {
+            g.cardX = KV_LEFT;
+            g.cardW = KV_RIGHT - KV_LEFT;
+            g.cardH = areaH;
+            g.cardOn = true;
+            return g;
+         }
+         if(this._kvMode == "S")
+         {
+            sr = this._kvDb != null && (this._kvDb.typing || this._kvDb.q != "") ? KV_SR_H + 8 : 0;
+            availN = areaH - KV_PANEL_PAD * 2 - sr;
+            fit = Math.max(1,Math.floor((availN + KV_D_GAP) / (KV_DB_ROW + KV_D_GAP)));
+            this._kvFit = fit;
+            g.fit = fit;
+            vis = Math.max(1,Math.min(n,fit));
+            hasScroll = n > fit;
+            g.hasList = true;
+            g.grid = false;
+            g.cols = 1;
+            g.gapX = 0;
+            g.vis = vis;
+            g.gap = KV_D_GAP;
+            g.sr = sr;
+            g.panelX = KV_LEFT;
+            g.panelW = KV_DB_LW;
+            g.panelY = KV_TOP;
+            g.panelH = areaH;
+            g.listX = KV_LEFT + KV_PANEL_PAD;
+            g.listY = KV_TOP + KV_PANEL_PAD + sr;
+            g.rowW = KV_DB_LW - KV_PANEL_PAD * 2 - (hasScroll ? zone : 0);
+            g.rowH = KV_DB_ROW;
+            g.gridW = g.rowW;
+            g.total = vis * KV_DB_ROW + (vis - 1) * KV_D_GAP;
+            g.hasScroll = hasScroll;
+            g.cardX = KV_LEFT + KV_DB_LW + KV_GAP;
+            g.cardW = KV_RIGHT - g.cardX;
+            g.cardY = KV_TOP;
+            g.cardH = areaH;
+            g.cardOn = true;
+            return g;
+         }
+         g.cardX = KV_CX - colW / 2;
+         g.cardW = colW;
+         if(this._kvMode == "A" && !this._kvListOpen)
+         {
+            cardH = areaH - KV_CARD_COLL - KV_GAP;
+            g.cardH = cardH;
+            g.cardOn = true;
+            g.barOn = true;
+            g.panelX = g.cardX;
+            g.panelW = colW;
+            g.panelY = KV_TOP + cardH + KV_GAP;
+            g.panelH = KV_CARD_COLL;
+            return g;
+         }
+         if(this._kvMode == "A")
+         {
+            cardH = this._kvTextOpen ? Math.max(KV_CARD_MIN,Math.min(Math.floor(areaH * KV_CARD_FRAC),this._kvTextTotal + KV_PAD * 2)) : KV_CARD_COLL;
+            panelTop = KV_TOP + cardH + KV_GAP;
+         }
+         availN = KV_BOTTOM - panelTop - KV_PANEL_PAD * 2;
+         fit = Math.max(1,Math.floor((availN + gap) / (minRow + gap)));
+         this._kvFit = fit;
+         g.fit = fit;
+         g.cardH = cardH;
+         g.cardOn = this._kvMode == "A" && !this._kvExpanded;
+         g.hasList = true;
+         if(this._kvExpanded)
+         {
+            cnt = this._kvPageCount();
+            cols = Math.min(cnt,isD ? 3 : KV_TILE_COLS);
+            if(cols < 1)
+            {
+               cols = 1;
+            }
+            cols = int(Math.ceil(cnt / Math.ceil(cnt / cols)));
+            avail = areaH - KV_PANEL_PAD * 2;
+            gap = KV_TILE_GAP;
+            rows = Math.ceil(cnt / cols);
+            vfull = Math.floor((avail + gap) / (KV_TILE_MIN + gap));
+            hasScroll = rows > vfull;
+            if(hasScroll)
+            {
+               rows = vfull;
+            }
+            rowH = Math.floor((avail - (rows - 1) * gap) / rows);
+            if(rowH > KV_D_MAX_ROW)
+            {
+               rowH = KV_D_MAX_ROW;
+            }
+            total = rows * rowH + (rows - 1) * gap;
+            tileW = Math.floor((colW - KV_PANEL_PAD * 2 - (hasScroll ? zone : 0) - (cols - 1) * gap) / cols);
+            rowW = tileW;
+            gridW = cols * tileW + (cols - 1) * gap;
+            g.grid = true;
+            g.cols = cols;
+            g.gapX = gap;
+            g.vis = rows * cols;
+            panelH = total + KV_PANEL_PAD * 2;
+            g.panelY = KV_TOP + Math.floor((areaH - panelH) / 2);
+         }
+         else
+         {
+            vis = this._kvPaged ? Math.min(fit,n - this._kvPage * fit) : Math.min(n,fit);
+            if(vis < 1)
+            {
+               vis = 1;
+            }
+            rowH = Math.floor((availN - (vis - 1) * gap) / vis);
+            if(rowH > KV_D_MAX_ROW)
+            {
+               rowH = KV_D_MAX_ROW;
+            }
+            total = vis * rowH + (vis - 1) * gap;
+            hasScroll = !this._kvPaged && n > fit;
+            rowW = colW - KV_PANEL_PAD * 2 - (hasScroll ? zone : 0);
+            gridW = rowW;
+            g.grid = false;
+            g.cols = 1;
+            g.gapX = 0;
+            g.vis = vis;
+            panelH = total + KV_PANEL_PAD * 2;
+            if(this._kvMode == "A")
+            {
+               dy = Math.max(0,Math.floor((areaH - (cardH + KV_GAP + panelH)) / 2));
+               g.cardY = KV_TOP + dy;
+               g.panelY = panelTop + dy;
+            }
+            else
+            {
+               g.panelY = KV_TOP + Math.floor((areaH - panelH) / 2);
+            }
+         }
+         g.gap = gap;
+         g.panelX = g.cardX;
+         g.panelW = colW;
+         g.panelH = panelH;
+         g.listX = g.panelX + KV_PANEL_PAD;
+         g.listY = g.panelY + KV_PANEL_PAD;
+         g.rowW = rowW;
+         g.rowH = rowH;
+         g.gridW = gridW;
+         g.total = total;
+         g.hasScroll = hasScroll;
+         return g;
+      }
+
+      private function _kvEntries() : Array
+      {
+         var src:Array = this.KioskData.aIcons;
+         var out:Array = new Array();
+         var i:int = 0;
+         var a:int = 0;
+         var b:int = 0;
+         var ps:int = this._kvFit;
+         if(!this._kvListMode())
+         {
+            return src;
+         }
+         if(this._kvExpanded)
+         {
+            while(i < this._kvPageCount())
+            {
+               a = i * ps + 1;
+               b = Math.min(src.length,(i + 1) * ps);
+               out.push({
+                  "sIconName":"Page " + (i + 1) + "  (" + a + "-" + b + ")",
+                  "iIconId":-1,
+                  "iParentStackLevel":0,
+                  "bIsLocked":false,
+                  "iIconStyle":0
+               });
+               i++;
+            }
+            return out;
+         }
+         if(this._kvPaged)
+         {
+            return src.slice(this._kvPage * ps,this._kvPage * ps + ps);
+         }
+         return src;
+      }
+
+      private function _kvLayoutList(param1:Object) : void
+      {
+         var list:KioskButtonList = this.ButtonList;
+         var pc:MovieClip = this.PageContents_mc;
+         var listW:Number = param1.gridW + (param1.hasScroll ? KV_GAP + KV_SBW : 0);
+         var m:DisplayObject = null;
+         list.scrollPosition = 0;
+         KioskButtonListEntry.Centered = false;
+         KioskButtonListEntry.RailMode = false;
+         KioskButtonListEntry.RowMode = param1.grid ? "grid" : "col";
+         KioskButtonListEntry.FontSize = this._kvFont(param1.rowH);
+         KioskButtonListEntry.Pad = param1.rowH >= 70 ? 24 : 16;
+         KioskButtonListEntry.RowW = param1.rowW;
+         KioskButtonListEntry.RowH = param1.rowH;
+         KioskButtonListEntry.GridCols = param1.cols;
+         KioskButtonListEntry.GridGapX = param1.gapX;
+         KioskButtonListEntry.GridGapY = param1.gap;
+         list.SetSpacing(param1.gap);
+         this._kvMeasure();
+         this._kvPlace(pc,KV_LEFT,KV_TOP);
+         if(list.parent != pc)
+         {
+            pc.addChild(list);
+         }
+         list.scaleX = 1;
+         list.scaleY = 1;
+         list.x = param1.listX - KV_LEFT;
+         list.y = param1.listY - KV_TOP;
+         list.Border_mc.x = 0;
+         list.Border_mc.y = 0;
+         list.Border_mc.width = listW;
+         list.Border_mc.height = (param1.grid ? param1.vis * param1.rowH + (param1.vis - 1) * param1.gap : param1.total) + 2;
+         list.UpdateContainerRect();
+         m = list.getChildAt(0);
+         m.width = listW + 40;
+         m.height = param1.total + 40;
+         m.x = 0;
+         m.y = 0;
+         m.x -= m.getBounds(list).x + 20;
+         m.y -= m.getBounds(list).y + 10;
+         if(list.ScrollBar != null)
+         {
+            list.ScrollBar.scaleY = 1;
+            list.ScrollBar.x = param1.gridW + KV_GAP;
+            list.ScrollBar.y = 0;
+            list.scrollBarHeight = param1.total;
+            list.ScrollBar.visible = param1.hasScroll;
+            this._kvStyleBar(list.ScrollBar);
+         }
+      }
+
+      private function _kvDrawListBar(param1:Event = null) : void
+      {
+         var pc:MovieClip = this.PageContents_mc;
+         var bar:MovieClip = this.ButtonList.ScrollBar;
+         var bg:DisplayObject = null;
+         var ind:DisplayObject = null;
+         var rb:Rectangle = null;
+         var ri:Rectangle = null;
+         if(this._kvLTrack == null)
+         {
+            this._kvLTrack = new Sprite();
+            this._kvLThumb = new Sprite();
+            this._kvLTrack.mouseEnabled = false;
+            this._kvLThumb.mouseEnabled = false;
+         }
+         this._kvLTrack.graphics.clear();
+         this._kvLThumb.graphics.clear();
+         this._kvLTrack.visible = true;
+         this._kvLThumb.visible = true;
+         pc.addChild(this._kvLTrack);
+         pc.addChild(this._kvLThumb);
+         if(bar == null || !bar.visible || !this.ButtonList.visible)
+         {
+            return;
+         }
+         bg = bar.getChildByName("BackgroundBar_mc");
+         ind = bar.getChildByName("ScrollIndicator_mc");
+         if(bg == null || ind == null)
+         {
+            return;
+         }
+         rb = bg.getBounds(pc);
+         ri = ind.getBounds(pc);
+         this._kvLTrack.graphics.beginFill(3098947,0.14);
+         this._kvLTrack.graphics.drawRoundRect(rb.x,rb.y,KV_SBW,rb.height,KV_SBW,KV_SBW);
+         this._kvLTrack.graphics.endFill();
+         this._kvLThumb.graphics.beginFill(3098947,0.6);
+         this._kvLThumb.graphics.drawRoundRect(rb.x,ri.y,KV_SBW,ri.height,KV_SBW,KV_SBW);
+         this._kvLThumb.graphics.endFill();
+      }
+
+      // ---------------------------------------------------------------------
+      // Text: Karte + Scroll im Kartenrahmen
+      // ---------------------------------------------------------------------
+      private function _kvPrepText() : void
+      {
+         if(this._kvMode == "B")
+         {
+            this._kvCardX = KV_LEFT;
+            this._kvCardW = KV_RIGHT - KV_LEFT;
+         }
+         else if(this._kvMode == "S")
+         {
+            this._kvCardX = KV_LEFT + KV_DB_LW + KV_GAP;
+            this._kvCardW = KV_RIGHT - this._kvCardX;
+         }
+         else
+         {
+            this._kvCardW = KV_COL_W;
+            this._kvCardX = KV_CX - KV_COL_W / 2;
+         }
+         this._kvApplyTextX();
+      }
+
+      private function _kvApplyTextX() : void
+      {
+         var rel:Number = this._kvCardX - KV_LEFT;
+         var tx:Number = rel + KV_PAD;
+         var trackX:Number = rel + this._kvCardW - KV_PAD - KV_SBW;
+         this._kvViewW = trackX - KV_GAP - tx;
+         this.PageContentMask.x = tx;
+         this.PageContentMask.width = this._kvViewW;
+         this.PageContent.x = tx;
+         if(this._kvTrack != null)
+         {
+            this._kvTrack.x = trackX;
+            this._kvThumb.x = trackX;
+         }
+      }
+
+      private function _kvLayoutText(param1:Object) : void
+      {
+         var pc:MovieClip = this.PageContents_mc;
+         var hasText:Boolean = this._kvHasText();
+         var showCard:Boolean = hasText && param1.cardOn;
+         var showText:Boolean = showCard && (this._kvMode == "B" || this._kvTextOpen);
+         var mask:DisplayObject = this.PageContentMask;
+         var g:Graphics = null;
+         pc.visible = true;
+         pc.getChildAt(0).visible = false;
+         this.PageIndicator.visible = false;
+         this.PageContent.visible = showText;
+         if(this._kvBoxShape == null)
+         {
+            this._kvBoxShape = new Shape();
+         }
+         if(this._kvBoxShape.parent != this)
+         {
+            this.addChildAt(this._kvBoxShape,0);
+         }
+         this._kvBoxShape.visible = showCard;
+         if(this._kvTrack == null)
+         {
+            this._kvTrack = new Sprite();
+            this._kvThumb = new Sprite();
+            this._kvTrack.addEventListener(MouseEvent.MOUSE_DOWN,this._kvBarDown);
+            this._kvThumb.addEventListener(MouseEvent.MOUSE_DOWN,this._kvBarDown);
+         }
+         pc.addChild(this._kvTrack);
+         pc.addChild(this._kvThumb);
+         this._kvCardX = param1.cardX;
+         this._kvCardW = param1.cardW;
+         if(showCard)
+         {
+            this._kvPlace(this._kvBoxShape,param1.cardX,param1.cardY);
+            g = this._kvBoxShape.graphics;
+            g.clear();
+            g.beginFill(14937578,0.75);
+            g.drawRoundRect(0,0,param1.cardW,param1.cardH,16,16);
+            g.endFill();
+         }
+         this._kvTextView = Math.max(20,param1.cardH - KV_PAD * 2);
+         mask.y = param1.cardY - KV_TOP + KV_PAD;
+         mask.height = this._kvTextView;
+         this._kvTrack.y = mask.y;
+         this._kvThumb.y = mask.y;
+         this._kvTrack.visible = showText;
+         this._kvThumb.visible = showText;
+         this._kvApplyTextX();
+         this._kvSetScroll(this._kvScroll);
+      }
+
+      private function _kvSetScroll(param1:Number) : void
+      {
+         var maxScroll:Number = Math.max(0,this._kvTextTotal - this._kvTextView);
+         this._kvScroll = Math.max(0,Math.min(maxScroll,param1));
+         this.PageContent.y = this.PageContentMask.y - this._kvScroll;
+         this._kvDrawBar();
+      }
+
+      private function _kvDrawBar() : void
+      {
+         if(this._kvTrack == null)
+         {
+            return;
+         }
+         var g:Graphics = this._kvTrack.graphics;
+         var t:Graphics = this._kvThumb.graphics;
+         var thumbH:Number = 0;
+         var thumbY:Number = 0;
+         var maxScroll:Number = this._kvTextTotal - this._kvTextView;
+         g.clear();
+         t.clear();
+         if(maxScroll <= 1 || !this.PageContents_mc.visible)
+         {
+            return;
+         }
+         g.beginFill(0,0.01);
+         g.drawRect(-8,0,KV_SBW + 16,this._kvTextView);
+         g.endFill();
+         g.beginFill(3098947,0.14);
+         g.drawRoundRect(0,0,KV_SBW,this._kvTextView,KV_SBW,KV_SBW);
+         g.endFill();
+         thumbH = Math.max(30,this._kvTextView * this._kvTextView / this._kvTextTotal);
+         thumbY = (this._kvTextView - thumbH) * this._kvScroll / maxScroll;
+         t.beginFill(3098947,0.6);
+         t.drawRoundRect(0,thumbY,KV_SBW,thumbH,KV_SBW,KV_SBW);
+         t.endFill();
+      }
+
+      private function _kvThumbH() : Number
+      {
+         return Math.max(30,this._kvTextView * this._kvTextView / this._kvTextTotal);
+      }
+
+      private function _kvBarTo(param1:Number) : void
+      {
+         var range:Number = this._kvTextView - this._kvThumbH();
+         var t:Number = 0;
+         if(range <= 0)
+         {
+            return;
+         }
+         t = Math.max(0,Math.min(1,(param1 - this._kvDragOff) / range));
+         this._kvSetScroll(t * (this._kvTextTotal - this._kvTextView));
+      }
+
+      private function _kvBarDown(param1:MouseEvent) : void
+      {
+         var maxScroll:Number = this._kvTextTotal - this._kvTextView;
+         var my:Number = this._kvTrack.mouseY;
+         var th:Number = 0;
+         var ty:Number = 0;
+         if(maxScroll <= 1 || this.stage == null)
+         {
+            return;
+         }
+         th = this._kvThumbH();
+         ty = (this._kvTextView - th) * this._kvScroll / maxScroll;
+         if(my < ty || my > ty + th)
+         {
+            this._kvDragOff = th / 2;
+            this._kvBarTo(my);
+         }
+         else
+         {
+            this._kvDragOff = my - ty;
+         }
+         this.stage.addEventListener(MouseEvent.MOUSE_MOVE,this._kvBarMove);
+         this.stage.addEventListener(MouseEvent.MOUSE_UP,this._kvBarUp);
+         param1.stopPropagation();
+      }
+
+      private function _kvBarMove(param1:MouseEvent) : void
+      {
+         this._kvBarTo(this._kvTrack.mouseY);
+      }
+
+      private function _kvBarUp(param1:MouseEvent) : void
+      {
+         this.stage.removeEventListener(MouseEvent.MOUSE_MOVE,this._kvBarMove);
+         this.stage.removeEventListener(MouseEvent.MOUSE_UP,this._kvBarUp);
+      }
+
+      private function _kvWheel(param1:MouseEvent) : void
+      {
+         var pc:MovieClip = this.PageContents_mc;
+         var rel:Number = this._kvCardX - KV_LEFT;
+         var inCard:Boolean = false;
+         if(!(this._kvTextTotal > this._kvTextView) || this._kvGeo == null)
+         {
+            return;
+         }
+         if(this._kvMode == "B")
+         {
+            inCard = true;
+         }
+         else if(this._kvMode == "S" || this._kvMode == "A" && this._kvTextOpen && !this._kvExpanded)
+         {
+            inCard = pc.mouseY >= this._kvGeo.cardY - KV_TOP && pc.mouseY <= this._kvGeo.cardY - KV_TOP + this._kvGeo.cardH && pc.mouseX >= rel && pc.mouseX <= rel + this._kvCardW;
+         }
+         if(inCard)
+         {
+            this._kvSetScroll(this._kvScroll - param1.delta * 45);
+            param1.stopPropagation();
+         }
+      }
+
+      // ---------------------------------------------------------------------
+      // Zeichenhilfen: geschlossener Rahmen aus gefuellten Flaechen
+      // ---------------------------------------------------------------------
+      private function _kvFillRect(param1:Graphics, param2:uint, param3:Number, param4:Number, param5:Number, param6:Number) : void
+      {
+         param1.beginFill(param2,1);
+         param1.drawRect(param3,param4,param5,param6);
+         param1.endFill();
+      }
+
+      private function _kvRingQ(param1:Graphics, param2:uint, param3:Number, param4:Number, param5:int, param6:int, param7:Number, param8:Number) : void
+      {
+         param1.beginFill(param2,1);
+         param1.moveTo(param3 + param5 * param8,param4);
+         param1.curveTo(param3 + param5 * param8,param4 + param6 * param8 * 0.4142,param3 + param5 * param8 * 0.7071,param4 + param6 * param8 * 0.7071);
+         param1.curveTo(param3 + param5 * param8 * 0.4142,param4 + param6 * param8,param3,param4 + param6 * param8);
+         param1.lineTo(param3,param4 + param6 * param7);
+         param1.curveTo(param3 + param5 * param7 * 0.4142,param4 + param6 * param7,param3 + param5 * param7 * 0.7071,param4 + param6 * param7 * 0.7071);
+         param1.curveTo(param3 + param5 * param7,param4 + param6 * param7 * 0.4142,param3 + param5 * param7,param4);
+         param1.lineTo(param3 + param5 * param8,param4);
+         param1.endFill();
+      }
+
+      private function _kvRing(param1:Graphics, param2:uint, param3:Number, param4:Number, param5:Number, param6:Number, param7:Number, param8:Number) : void
+      {
+         this._kvFillRect(param1,param2,param3 + param7,param4,param5 - param7 * 2,param8);
+         this._kvFillRect(param1,param2,param3 + param7,param4 + param6 - param8,param5 - param7 * 2,param8);
+         this._kvFillRect(param1,param2,param3,param4 + param7,param8,param6 - param7 * 2);
+         this._kvFillRect(param1,param2,param3 + param5 - param8,param4 + param7,param8,param6 - param7 * 2);
+         this._kvRingQ(param1,param2,param3 + param7,param4 + param7,-1,-1,param7 - param8,param7);
+         this._kvRingQ(param1,param2,param3 + param5 - param7,param4 + param7,1,-1,param7 - param8,param7);
+         this._kvRingQ(param1,param2,param3 + param7,param4 + param6 - param7,-1,1,param7 - param8,param7);
+         this._kvRingQ(param1,param2,param3 + param5 - param7,param4 + param6 - param7,1,1,param7 - param8,param7);
+      }
+
+      private function _kvArrowShape(param1:Graphics, param2:uint, param3:Number, param4:Number, param5:int) : void
+      {
+         param1.beginFill(param2,1);
+         param1.moveTo(param3 + param5 * 8,param4);
+         param1.lineTo(param3 - param5 * 5,param4 - 8);
+         param1.lineTo(param3 - param5 * 5,param4 + 8);
+         param1.lineTo(param3 + param5 * 8,param4);
+         param1.endFill();
+      }
+
+      // Text aus einem Eintrags-Symbol (Schrift nur ausleihen, nie new TextField)
+      private function _kvGhost(param1:KioskButtonListEntry, param2:String, param3:Number, param4:Number, param5:Number, param6:uint, param7:Boolean, param8:Number) : void
+      {
+         var sw:Number = KioskButtonListEntry.RowW;
+         var sh:Number = KioskButtonListEntry.RowH;
+         var sf:Number = KioskButtonListEntry.FontSize;
+         var sp:Number = KioskButtonListEntry.Pad;
+         var sc:Boolean = KioskButtonListEntry.Centered;
+         var sl:Number = KioskButtonListEntry.LockPad;
+         var stc:int = KioskButtonListEntry.TextColor;
+         var snf:Boolean = KioskButtonListEntry.NoFill;
+         KioskButtonListEntry.RowW = param3;
+         KioskButtonListEntry.RowH = param4;
+         KioskButtonListEntry.FontSize = param5;
+         KioskButtonListEntry.Pad = param8;
+         KioskButtonListEntry.LockPad = 0;
+         KioskButtonListEntry.Centered = param7;
+         KioskButtonListEntry.TextColor = param6;
+         KioskButtonListEntry.NoFill = true;
+         param1.SetEntryText({
+            "sIconName":param2,
+            "bIsLocked":false
+         });
+         KioskButtonListEntry.RowW = sw;
+         KioskButtonListEntry.RowH = sh;
+         KioskButtonListEntry.FontSize = sf;
+         KioskButtonListEntry.Pad = sp;
+         KioskButtonListEntry.Centered = sc;
+         KioskButtonListEntry.LockPad = sl;
+         KioskButtonListEntry.TextColor = stc;
+         KioskButtonListEntry.NoFill = snf;
+      }
+
+      private function _kvGhostEntry() : KioskButtonListEntry
+      {
+         var b:KioskButtonListEntry = new KioskButtonListShortEntry();
+         b.mouseEnabled = false;
+         b.mouseChildren = false;
+         return b;
+      }
+
+      // ---------------------------------------------------------------------
+      // Relayout / Zustandswechsel
+      // ---------------------------------------------------------------------
+      private function _kvRelayout(param1:int = -2) : void
+      {
+         if(!this._kvStageKeys && this.stage != null)
+         {
+            this._kvStageKeys = true;
+            this.stage.addEventListener(KeyboardEvent.KEY_DOWN,this._kvStageKey);
+         }
+         var abs:int = param1 == -2 ? this._kvAbsSel() : param1;
+         var geo:Object = null;
+         var entries:Array = null;
+         var sel:int = abs;
+         if(this._kvListMode() && this._kvPaged && !this._kvExpanded)
+         {
+            this._kvGeom();
+            this._kvPage = Math.max(0,Math.min(this._kvPageCount() - 1,Math.floor(Math.max(0,abs) / this._kvFit)));
+         }
+         geo = this._kvGeom();
+         this._kvGeo = geo;
+         if(this._kvListMode() && geo.hasList)
+         {
+            entries = this._kvEntries();
+            this._kvLayoutList(geo);
+            this.ButtonList.InitializeEntries(entries);
+            if(this.ButtonList.ScrollBar != null)
+            {
+               this.ButtonList.ScrollBar.visible = geo.hasScroll;
+            }
+            if(this._kvExpanded)
+            {
+               sel = this._kvPage;
+            }
+            else if(this._kvPaged)
+            {
+               sel = abs - this._kvPage * this._kvFit;
+            }
+            if(sel >= 0 && sel < entries.length)
+            {
+               this.ButtonList.selectedIndex = sel;
+            }
+            else
+            {
+               this.ButtonList.SetInitSelection();
+            }
+         }
+         this._kvLayoutText(geo);
+         this._kvDecorate(geo);
+      }
+
+      private function _kvToggleList() : void
+      {
+         var abs:int = 0;
+         if(this._kvMode != "A" || !this._kvHasText() || this._kvExpanded)
+         {
+            return;
+         }
+         abs = this._kvAbsSel();
+         this._kvListOpen = !this._kvListOpen;
+         if(!this._kvListOpen)
+         {
+            this._kvTextOpen = true;
+         }
+         this._kvRelayout(abs);
+      }
+
+      private function _kvToggleText() : void
+      {
+         var abs:int = 0;
+         if(this._kvMode != "A" || !this._kvHasText() || this._kvExpanded)
+         {
+            return;
+         }
+         abs = this._kvAbsSel();
+         if(!this._kvListOpen)
+         {
+            this._kvListOpen = true;
+            this._kvTextOpen = false;
+            this._kvRelayout(abs);
+            return;
+         }
+         this._kvTextOpen = !this._kvTextOpen;
+         this._kvRelayout(abs);
+      }
+
+      private function _kvToggleView() : void
+      {
+         var abs:int = 0;
+         if(!this._kvListMode() || !this._kvListOpen || this._kvTotal() <= this._kvFit)
+         {
+            return;
+         }
+         if(this._kvExpanded)
+         {
+            this._kvExpanded = false;
+            this._kvRelayout(this._kvPage * this._kvFit);
+            return;
+         }
+         abs = this._kvAbsSel();
+         this._kvPaged = !this._kvPaged;
+         this._kvRelayout(abs);
+      }
+
+      private function _kvOverview() : void
+      {
+         if(!this._kvListMode() || !this._kvListOpen || !this._kvPaged || this._kvTotal() <= this._kvFit || this._kvExpanded)
+         {
+            return;
+         }
+         this._kvExpanded = true;
+         this._kvRelayout(this._kvPage * this._kvFit);
+      }
+
+      private function _kvPageStep(param1:int) : void
+      {
+         var p:int = this._kvPage + param1;
+         if(!this._kvPaged || p < 0 || p >= this._kvPageCount())
+         {
+            return;
+         }
+         this._kvPage = p;
+         this._kvRelayout(param1 < 0 ? p * this._kvFit + this._kvFit - 1 : p * this._kvFit);
+      }
+
+      public function KvBack() : Boolean
+      {
+         var db:Object = this._kvDb;
+         if(db != null)
+         {
+            if(db.typing)
+            {
+               db.typing = false;
+               db.q = "";
+               this._kvDbApply();
+            }
+            else if(db.q != "")
+            {
+               db.q = "";
+               this._kvDbApply();
+            }
+            else if(db.mark >= 0)
+            {
+               db.mark = -1;
+               this._kvDbRebuild();
+            }
+            else
+            {
+               this._kvDb = null;
+               this._kvDbKeep = null;
+               return false;
+            }
+            return true;
+         }
+         if(this._kvExpanded)
+         {
+            this._kvExpanded = false;
+            this._kvRelayout(this._kvPage * this._kvFit);
+            return true;
+         }
+         this._kvBackSkip();
+         return false;
+      }
+
+      private function _kvGoPage(param1:int) : void
+      {
+         this._kvPage = param1;
+         this._kvExpanded = false;
+         this._kvRelayout(param1 * this._kvFit);
+      }
+
+      private function _kvWouldScroll(param1:ScrollingEvent) : void
+      {
+         if(!this._kvListMode() || !this._kvPaged || this._kvExpanded)
+         {
+            return;
+         }
+         this._kvPageStep(param1.CurrentIndex < 0 ? -1 : 1);
+      }
+
+      // ---------------------------------------------------------------------
+      // Dekoration: Panel, eingeklappte Textkarte, Promptleiste
+      // ---------------------------------------------------------------------
+      private function _kvDecorate(param1:Object) : void
+      {
+         var pc:MovieClip = this.PageContents_mc;
+         var coll:Boolean = this._kvMode == "A" && this._kvHasText() && !this._kvTextOpen && !this._kvExpanded && this._kvListOpen;
+         var lbar:Boolean = param1.barOn == true;
+         var g:Graphics = null;
+         var rel:Number = param1.cardX - KV_LEFT;
+         var cy0:Number = param1.cardY - KV_TOP;
+         var prev:String = null;
+         if(this._kvPanel == null)
+         {
+            this._kvPanel = new Shape();
+         }
+         if(this._kvCollLab == null)
+         {
+            this._kvCollLab = this._kvGhostEntry();
+            this._kvCollArrow = new Shape();
+            this._kvCollHit = new Sprite();
+            this._kvCollHit.addEventListener(MouseEvent.CLICK,this._kvCollClick);
+            this._kvBarLab = this._kvGhostEntry();
+            this._kvBarArrow = new Shape();
+            this._kvBarHit = new Sprite();
+            this._kvBarHit.addEventListener(MouseEvent.CLICK,this._kvBarClick);
+         }
+         if(this._kvPrompt == null)
+         {
+            this._kvPrompt = new Sprite();
+         }
+         g = this._kvPanel.graphics;
+         g.clear();
+         this._kvPanel.visible = param1.hasList || lbar;
+         if(param1.hasList || lbar)
+         {
+            this._kvPanel.x = param1.panelX - KV_LEFT;
+            this._kvPanel.y = param1.panelY - KV_TOP;
+            g.beginFill(14937578,0.75);
+            g.drawRoundRect(0,0,param1.panelW,param1.panelH,16,16);
+            g.endFill();
+         }
+         this.ButtonList.visible = this._kvListMode() && param1.hasList;
+         this._kvCollLab.visible = coll;
+         this._kvCollArrow.visible = coll;
+         this._kvCollHit.visible = coll;
+         if(coll)
+         {
+            prev = String(this.KioskData.sBody).split("\r").join(" ").split("\n").join(" ");
+            if(prev.length > 110)
+            {
+               prev = prev.substr(0,110) + "...";
+            }
+            this._kvGhost(this._kvCollLab,prev,param1.cardW - 90,param1.cardH,22,3098947,false,26);
+            this._kvCollLab.x = rel;
+            this._kvCollLab.y = cy0;
+            g = this._kvCollArrow.graphics;
+            g.clear();
+            g.beginFill(3098947,1);
+            g.moveTo(-9,-5);
+            g.lineTo(9,-5);
+            g.lineTo(0,6);
+            g.lineTo(-9,-5);
+            g.endFill();
+            this._kvCollArrow.x = rel + param1.cardW - 40;
+            this._kvCollArrow.y = cy0 + param1.cardH / 2;
+            g = this._kvCollHit.graphics;
+            g.clear();
+            g.beginFill(0,0.01);
+            g.drawRect(0,0,param1.cardW,param1.cardH);
+            g.endFill();
+            this._kvCollHit.x = rel;
+            this._kvCollHit.y = cy0;
+         }
+         this._kvBarLab.visible = lbar;
+         this._kvBarArrow.visible = lbar;
+         this._kvBarHit.visible = lbar;
+         if(lbar)
+         {
+            this._kvGhost(this._kvBarLab,this._kvTotal() + (this._kvTotal() == 1 ? " option" : " options"),param1.panelW - 90,param1.panelH,22,3098947,false,26);
+            this._kvBarLab.x = param1.panelX - KV_LEFT;
+            this._kvBarLab.y = param1.panelY - KV_TOP;
+            g = this._kvBarArrow.graphics;
+            g.clear();
+            g.beginFill(3098947,1);
+            g.moveTo(-9,5);
+            g.lineTo(9,5);
+            g.lineTo(0,-6);
+            g.lineTo(-9,5);
+            g.endFill();
+            this._kvBarArrow.x = param1.panelX - KV_LEFT + param1.panelW - 40;
+            this._kvBarArrow.y = param1.panelY - KV_TOP + param1.panelH / 2;
+            g = this._kvBarHit.graphics;
+            g.clear();
+            g.beginFill(0,0.01);
+            g.drawRect(0,0,param1.panelW,param1.panelH);
+            g.endFill();
+            this._kvBarHit.x = param1.panelX - KV_LEFT;
+            this._kvBarHit.y = param1.panelY - KV_TOP;
+         }
+         pc.addChild(this._kvTrack);
+         pc.addChild(this._kvThumb);
+         pc.addChild(this._kvPanel);
+         pc.addChild(this.ButtonList);
+         pc.addChild(this._kvCollLab);
+         pc.addChild(this._kvCollArrow);
+         pc.addChild(this._kvCollHit);
+         pc.addChild(this._kvBarLab);
+         pc.addChild(this._kvBarArrow);
+         pc.addChild(this._kvBarHit);
+         this._kvDecorateSearch(param1);
+         this._kvBuildPrompt();
+         pc.addChild(this._kvPrompt);
+         this._kvDrawListBar();
+         this._kvSettleN = 0;
+         this.removeEventListener(Event.ENTER_FRAME,this._kvSettleTick);
+         this.addEventListener(Event.ENTER_FRAME,this._kvSettleTick);
+      }
+
+      private function _kvDecorateSearch(param1:Object) : void
+      {
+         var pc:MovieClip = this.PageContents_mc;
+         var on:Boolean = this._kvMode == "S" && this._kvDb != null && (this._kvDb.typing || this._kvDb.q != "");
+         var w:Number = param1.panelW - KV_PANEL_PAD * 2;
+         var g:Graphics = null;
+         if(this._kvSrBg == null)
+         {
+            this._kvSrBg = new Shape();
+            this._kvSrLab = this._kvGhostEntry();
+         }
+         this._kvSrBg.visible = on;
+         this._kvSrLab.visible = on;
+         if(on)
+         {
+            g = this._kvSrBg.graphics;
+            g.clear();
+            g.beginFill(1846058,0.9);
+            g.drawRoundRect(0,0,w,KV_SR_H,8,8);
+            g.endFill();
+            this._kvSrBg.x = param1.panelX - KV_LEFT + KV_PANEL_PAD;
+            this._kvSrBg.y = param1.panelY - KV_TOP + KV_PANEL_PAD;
+            this._kvGhost(this._kvSrLab,"Search: " + this._kvDb.q + (this._kvDb.typing ? "_" : ""),w,KV_SR_H,22,14544611,false,16);
+            this._kvSrLab.x = this._kvSrBg.x;
+            this._kvSrLab.y = this._kvSrBg.y;
+         }
+         pc.addChild(this._kvSrBg);
+         pc.addChild(this._kvSrLab);
+      }
+
+      private function _kvCollClick(param1:MouseEvent) : void
+      {
+         this._kvToggleText();
+         param1.stopPropagation();
+      }
+
+      private function _kvBarClick(param1:MouseEvent) : void
+      {
+         this._kvToggleList();
+         param1.stopPropagation();
+      }
+
+      private function _kvSplitActs(param1:Object) : void
+      {
+         var re:RegExp = /^\[([A-Z])(!?)\]\s+(.+)$/;
+         var reHome:RegExp = /^\[Home\]\s+(.+)$/;
+         var keep:Array = new Array();
+         var i:int = 0;
+         var e:Object = null;
+         var m:Object = null;
+         var changed:Boolean = false;
+         this._kvActs = new Array();
+         if(param1 == null || param1.aIcons == null)
+         {
+            return;
+         }
+         while(i < param1.aIcons.length)
+         {
+            e = param1.aIcons[i];
+            m = e != null && e.sIconName != null ? re.exec(String(e.sIconName)) : null;
+            if(m != null && KV_ACT_RESERVED.indexOf(m[1]) < 0 && e.bIsLocked != true)
+            {
+               this._kvActs.push({
+                  "k":m[1],
+                  "repl":m[2] == "!",
+                  "l":m[3],
+                  "icon":e
+               });
+               changed = true;
+            }
+            else
+            {
+               m = e != null && e.sIconName != null ? reHome.exec(String(e.sIconName)) : null;
+               if(m != null)
+               {
+                  e.sIconName = m[1];
+                  e.kvHome = true;
+               }
+               keep.push(e);
+            }
+            i++;
+         }
+         if(changed)
+         {
+            param1.aIcons = keep;
+         }
+      }
+
+      private function _kvLvl(param1:Object) : int
+      {
+         return param1 != null && param1.aIcons != null && param1.aIcons.length > 0 ? int(param1.aIcons[0].iParentStackLevel) : -1;
+      }
+
+      private function _kvCancel() : void
+      {
+         BSUIDataManager.dispatchEvent(new CustomEvent("TerminalMenu_CancelEvent",{}));
+      }
+
+      // called for every data push before anything else; true = page swallowed (multi-step back runs)
+      private function _kvNavData(param1:Object) : Boolean
+      {
+         var lvl:int = this._kvLvl(param1);
+         var k:String = null;
+         if(this._kvRootLvl < 0 && lvl >= 0)
+         {
+            this._kvRootLvl = lvl;
+         }
+         if(this._kvBackTo >= 0)
+         {
+            --this._kvBackGuard;
+            if(lvl < 0 || lvl > this._kvBackTo)
+            {
+               if(this._kvBackGuard > 0)
+               {
+                  this._kvCancel();
+                  return true;
+               }
+            }
+            this._kvLog("KV back done lvl=" + lvl + " target=" + this._kvBackTo);
+            this._kvBackTo = -1;
+         }
+         if(lvl >= 0)
+         {
+            if(lvl > this._kvCurLvl)
+            {
+               // a new, deeper page: replaced pages inherit the skip count of the page they replace
+               if(this._kvReplFrom >= 0)
+               {
+                  this._kvSkip[lvl] = int(this._kvSkip[this._kvReplFrom] || 0) + 1;
+               }
+               else
+               {
+                  delete this._kvSkip[lvl];
+               }
+            }
+            else
+            {
+               for(k in this._kvSkip)
+               {
+                  if(int(k) > lvl)
+                  {
+                     delete this._kvSkip[k];
+                  }
+               }
+            }
+            this._kvCurLvl = lvl;
+            this._kvReplFrom = -1;
+         }
+         return false;
+      }
+
+      // Tab on a page that replaced others: the engine goes back one step, the rest follows here
+      private function _kvBackSkip() : void
+      {
+         var cur:int = this._kvLvl(this.KioskData);
+         var n:int = cur >= 0 ? int(this._kvSkip[cur] || 0) : 0;
+         if(n > 0)
+         {
+            delete this._kvSkip[cur];
+            this._kvBackTo = cur - 1 - n;
+            this._kvBackGuard = n + 3;
+            this._kvLog("KV back skip lvl=" + cur + " n=" + n);
+         }
+      }
+
+      private function _kvGoHome() : void
+      {
+         var cur:int = this._kvLvl(this.KioskData);
+         if(this._kvRootLvl < 0 || cur <= this._kvRootLvl || !this._kvPressOk())
+         {
+            return;
+         }
+         GlobalFunc.PlayMenuSound("Play_UI_Terminal_General_OK");
+         this._kvBackTo = this._kvRootLvl;
+         this._kvBackGuard = 20;
+         this._kvLog("KV home from lvl=" + cur + " to " + this._kvRootLvl);
+         this._kvCancel();
+      }
+
+      private function _kvRunAct(param1:int) : void
+      {
+         var e:Object = param1 >= 0 && param1 < this._kvActs.length ? this._kvActs[param1].icon : null;
+         if(e == null || this._kvTest || !this._kvPressOk())
+         {
+            return;
+         }
+         if(this._kvActs[param1].repl)
+         {
+            this._kvReplFrom = this._kvLvl(this.KioskData);
+         }
+         GlobalFunc.PlayMenuSound("Play_UI_Terminal_General_OK");
+         dispatchEvent(new CustomEvent(MENU_ITEM_CLICK_EVENT,{
+            "iconId":e.iIconId,
+            "parentStackLevel":e.iParentStackLevel
+         },true,true));
+      }
+
+      private function _kvPromptItems() : Array
+      {
+         var out:Array = new Array();
+         var ai:int = 0;
+         var many:Boolean = this._kvListMode() && this._kvTotal() > this._kvFit && this._kvListOpen;
+         var ov:Boolean = this._kvExpanded;
+         var db:Object = this._kvDb;
+         var bi:int = 0;
+         var pc:int = 0;
+         if(this._kvMode == "S" && db != null)
+         {
+            if(db.typing)
+            {
+               out.push({
+                  "id":"sdone",
+                  "l":"Done",
+                  "k":"Enter",
+                  "dim":false
+               });
+               return out;
+            }
+            out.push({
+               "id":"srch",
+               "l":"Search",
+               "k":"F",
+               "dim":false
+            });
+            if(db.mark >= 0)
+            {
+               out.push({
+                  "id":"cmp",
+                  "l":"End Compare",
+                  "k":"C",
+                  "dim":false
+               });
+            }
+            else if(db.idx.length > 0)
+            {
+               bi = db.idx[db.sel];
+               if(!db.pages[bi].locked && db.pages[bi].kids == 0)
+               {
+                  out.push({
+                     "id":"cmp",
+                     "l":"Mark to Compare",
+                     "k":"C",
+                     "dim":false
+                  });
+               }
+            }
+            out.push({
+               "id":"sel",
+               "l":"Select",
+               "k":"E",
+               "dim":false
+            });
+            return out;
+         }
+         while(ai < this._kvActs.length && !ov)
+         {
+            out.push({
+               "id":"act" + ai,
+               "l":this._kvActs[ai].l,
+               "k":this._kvActs[ai].k,
+               "dim":false
+            });
+            ai++;
+         }
+         if(this._kvMode == "A" && this._kvHasText() && !ov)
+         {
+            out.push({
+               "id":"text",
+               "l":(this._kvTextOpen ? "Hide Text" : "Show Text"),
+               "k":"Q",
+               "dim":false
+            });
+            out.push({
+               "id":"list",
+               "l":(this._kvListOpen ? "Hide Buttons" : "Show Buttons"),
+               "k":"B",
+               "dim":false
+            });
+         }
+         if(many && !ov)
+         {
+            out.push({
+               "id":"view",
+               "l":(this._kvPaged ? "Scroll View" : "Page View"),
+               "k":"R",
+               "dim":false
+            });
+            if(this._kvPaged)
+            {
+               out.push({
+                  "id":"ov",
+                  "l":"Overview (" + (this._kvPage + 1) + "/" + this._kvPageCount() + ")",
+                  "k":"O",
+                  "dim":false
+               });
+               out.push({
+                  "id":"prev",
+                  "l":null,
+                  "k":null,
+                  "arrow":-1,
+                  "dim":this._kvPage <= 0
+               });
+               out.push({
+                  "id":"next",
+                  "l":null,
+                  "k":null,
+                  "arrow":1,
+                  "tight":true,
+                  "dim":this._kvPage >= this._kvPageCount() - 1
+               });
+            }
+         }
+         if(this._kvListMode() && this._kvListOpen)
+         {
+            out.push({
+               "id":"sel",
+               "l":"Select",
+               "k":"E",
+               "dim":false
+            });
+         }
+         return out;
+      }
+
+      private function _kvBuildPrompt() : void
+      {
+         var items:Array = this._kvPromptItems();
+         var i:int = 0;
+         var it:Object = null;
+         var pi:Object = null;
+         var lw:Number = 0;
+         var kw:Number = 0;
+         var kt:Number = 0;
+         var iw:Number = 0;
+         var x:Number = 0;
+         var col:uint = 0;
+         var widths:Array = new Array();
+         var gaps:Array = new Array();
+         var total:Number = 0;
+         var gp:Number = 0;
+         var g:Graphics = null;
+         var H:Number = KV_CHIP_H;
+         this._kvPromptCur = items;
+         while(i < this._kvPool.length)
+         {
+            this._kvPool[i].box.visible = false;
+            i++;
+         }
+         i = 0;
+         while(i < items.length)
+         {
+            it = items[i];
+            pi = this._kvPool[i];
+            if(pi == null)
+            {
+               pi = new Object();
+               pi.box = new Sprite();
+               pi.ring = new Shape();
+               pi.lab = this._kvGhostEntry();
+               pi.key = this._kvGhostEntry();
+               pi.hit = new Sprite();
+               pi.hit.name = String(i);
+               pi.hit.addEventListener(MouseEvent.CLICK,this._kvPromptClick);
+               pi.hit.addEventListener(MouseEvent.MOUSE_OVER,this._kvPromptOver);
+               pi.hit.addEventListener(MouseEvent.MOUSE_OUT,this._kvPromptOut);
+               pi.box.addChild(pi.ring);
+               pi.box.addChild(pi.lab);
+               pi.box.addChild(pi.key);
+               pi.box.addChild(pi.hit);
+               this._kvPrompt.addChild(pi.box);
+               this._kvPool[i] = pi;
+            }
+            col = this._kvHover == i && it.id != "cnt" ? KV_PROMPT_HOV : KV_PROMPT_COL;
+            lw = 0;
+            kw = 0;
+            if(it.l != null)
+            {
+               this._kvGhost(pi.lab,String(it.l).toUpperCase(),420,H,17,col,false,0);
+               lw = Math.ceil(pi.lab.Label_mc.text_tf.textWidth) + 2;
+            }
+            if(it.k != null)
+            {
+               this._kvGhost(pi.key,String(it.k),200,H,15,col,true,0);
+               kt = Math.ceil(pi.key.Label_mc.text_tf.textWidth);
+               kw = Math.max(H,kt + 24);
+               this._kvGhost(pi.key,String(it.k),kw,H,15,col,true,0);
+            }
+            if(it.arrow != undefined)
+            {
+               kw = KV_CHIP_H + 8;
+            }
+            pi.lab.visible = it.l != null;
+            pi.key.visible = it.k != null;
+            pi.lab.x = 0;
+            pi.lab.y = 0;
+            pi.key.x = lw + (lw > 0 ? 12 : 0);
+            pi.key.y = 0;
+            iw = lw + (lw > 0 && kw > 0 ? 12 : 0) + kw;
+            g = pi.ring.graphics;
+            g.clear();
+            if(it.k != null || it.arrow != undefined)
+            {
+               this._kvRing(g,col,pi.key.x,0,kw,H,KV_CHIP_R,2);
+            }
+            if(it.arrow != undefined)
+            {
+               this._kvArrowShape(g,col,pi.key.x + kw / 2,H / 2,int(it.arrow));
+            }
+            g = pi.hit.graphics;
+            g.clear();
+            if(it.id != "cnt")
+            {
+               g.beginFill(0,0.01);
+               g.drawRect(-6,-4,iw + 12,H + 8);
+               g.endFill();
+            }
+            pi.box.y = -H / 2;
+            pi.box.alpha = it.dim ? 0.4 : 1;
+            pi.box.visible = true;
+            gp = i > 0 ? (it.tight == true ? 10 : 30) : 0;
+            widths.push(iw);
+            gaps.push(gp);
+            total += iw + gp;
+            i++;
+         }
+         x = -total;
+         i = 0;
+         while(i < items.length)
+         {
+            x += gaps[i];
+            this._kvPool[i].box.x = Math.round(x);
+            x += widths[i];
+            i++;
+         }
+         this._kvPlacePrompt();
+      }
+
+      private function _kvPlacePrompt() : void
+      {
+         var bar:* = null;
+         var b:* = null;
+         var r:Rectangle = null;
+         var names:Array = ["DesktopButton_mc","BackButton_mc"];
+         var left:Number = Number.MAX_VALUE;
+         var cy:Number = KV_PROMPT_Y - KV_TOP;
+         var i:int = 0;
+         if(this._kvPrompt == null)
+         {
+            return;
+         }
+         try
+         {
+            bar = this._kvRoot()["ButtonBar_mc"];
+            while(i < names.length)
+            {
+               b = bar[names[i]];
+               if(b != null && b.visible)
+               {
+                  r = (b as DisplayObject).getBounds(this.PageContents_mc);
+                  left = Math.min(left,r.x);
+                  cy = r.y + r.height / 2;
+               }
+               i++;
+            }
+         }
+         catch(e:Error)
+         {
+         }
+         if(left == Number.MAX_VALUE)
+         {
+            left = KV_PROMPT_R - KV_LEFT;
+         }
+         this._kvPrompt.x = Math.round(left - 40);
+         this._kvPrompt.y = Math.round(cy);
+      }
+
+      private function _kvSettleTick(param1:Event) : void
+      {
+         this._kvPlacePrompt();
+         ++this._kvSettleN;
+         if(this._kvSettleN > 40)
+         {
+            this.removeEventListener(Event.ENTER_FRAME,this._kvSettleTick);
+         }
+      }
+
+      private function _kvPromptOver(param1:MouseEvent) : void
+      {
+         this._kvHover = int((param1.currentTarget as Sprite).name);
+         this._kvBuildPrompt();
+      }
+
+      private function _kvPromptOut(param1:MouseEvent) : void
+      {
+         this._kvHover = -1;
+         this._kvBuildPrompt();
+      }
+
+      private function _kvPromptClick(param1:MouseEvent) : void
+      {
+         var idx:int = int((param1.currentTarget as Sprite).name);
+         var id:String = null;
+         param1.stopPropagation();
+         if(this._kvPromptCur == null || idx < 0 || idx >= this._kvPromptCur.length)
+         {
+            return;
+         }
+         id = this._kvPromptCur[idx].id;
+         if(id.indexOf("act") == 0)
+         {
+            this._kvRunAct(int(id.substr(3)));
+         }
+         else if(id == "text")
+         {
+            this._kvToggleText();
+         }
+         else if(id == "list")
+         {
+            this._kvToggleList();
+         }
+         else if(id == "view")
+         {
+            this._kvToggleView();
+         }
+         else if(id == "ov")
+         {
+            this._kvOverview();
+         }
+         else if(id == "prev")
+         {
+            this._kvPageStep(-1);
+         }
+         else if(id == "next")
+         {
+            this._kvPageStep(1);
+         }
+         else if(id == "sel")
+         {
+            this.onKioskButtonListEntryPressed();
+         }
+         else if(id == "dbv")
+         {
+            this._kvDbStart(false);
+         }
+         else if(id == "dbs")
+         {
+            this._kvDbStart(true);
+         }
+         else if(id == "sdone")
+         {
+            this._kvDb.typing = false;
+            this._kvDbRebuild();
+         }
+         else if(id == "sclr")
+         {
+            this._kvDb.typing = false;
+            this._kvDb.q = "";
+            this._kvDbApply();
+         }
+         else if(id == "dbx")
+         {
+            this._kvDbExit();
+         }
+         else if(id == "srch")
+         {
+            this._kvDbSearch();
+         }
+         else if(id == "cmp")
+         {
+            this._kvDbMark();
+         }
+      }
+
+      // ---------------------------------------------------------------------
+      // Eingabe
+      // ---------------------------------------------------------------------
+      private function _kvHorizontal(param1:int) : Boolean
+      {
+         if(this._kvExpanded)
+         {
+            this.ButtonList.MoveSelection(param1);
+            return true;
+         }
+         if(this._kvListMode() && this._kvListOpen && this._kvPaged && this._kvTotal() > this._kvFit)
+         {
+            this._kvPageStep(param1);
+            GlobalFunc.PlayMenuSound("UITerminalGeneralScroll");
+            return true;
+         }
+         if(this._kvMode != "D" && this._kvTextTotal > this._kvTextView)
+         {
+            this._kvSetScroll(this._kvScroll + param1 * this._kvTextView * 0.9);
+            GlobalFunc.PlayMenuSound("UITerminalGeneralScroll");
+            return true;
+         }
+         return false;
+      }
+
+      private function _kvShown() : Boolean
+      {
+         var o:DisplayObject = this;
+         while(o != null && o != this.stage)
+         {
+            if(!o.visible)
+            {
+               return false;
+            }
+            o = o.parent;
+         }
+         return this.stage != null;
+      }
+
+      private function _kvStageKey(param1:KeyboardEvent) : void
+      {
+         if(param1 === this._kvLastKe || !this._kvShown())
+         {
+            return;
+         }
+         this._kvKey(param1);
+      }
+
+      private function _kvKey(param1:KeyboardEvent) : void
+      {
+         var k:uint = param1.keyCode;
+         this._kvLastKe = param1;
+
+         if(k == Keyboard.F8)
+         {
+            if(this._kvTestAllowed())
+            {
+               this._kvNextTest();
+               param1.stopPropagation();
+            }
+            return;
+         }
+         if(this._kvDb != null && this._kvDb.typing)
+         {
+            this._kvTypeKey(param1);
+            return;
+         }
+         if(this._kvMode == "S")
+         {
+            if(k == Keyboard.F)
+            {
+               this._kvDbSearch();
+            }
+            else if(k == Keyboard.C)
+            {
+               this._kvDbMark();
+            }
+            else
+            {
+               return;
+            }
+            param1.stopPropagation();
+            return;
+         }
+         var ai:int = 0;
+         while(ai < this._kvActs.length && !this._kvExpanded)
+         {
+            if(k == String(this._kvActs[ai].k).charCodeAt(0))
+            {
+               this._kvRunAct(ai);
+               param1.stopPropagation();
+               return;
+            }
+            ai++;
+         }
+         if(this._kvListMode())
+         {
+            if(k == Keyboard.Q && this._kvMode == "A")
+            {
+               this._kvToggleText();
+               param1.stopPropagation();
+               return;
+            }
+            if(k == Keyboard.B && this._kvMode == "A")
+            {
+               this._kvToggleList();
+               param1.stopPropagation();
+               return;
+            }
+            if(k == Keyboard.R)
+            {
+               this._kvToggleView();
+               param1.stopPropagation();
+               return;
+            }
+            if(k == Keyboard.O)
+            {
+               this._kvOverview();
+               param1.stopPropagation();
+               return;
+            }
+         }
+         if((this._kvMode == "B" || this._kvMode == "A" && this._kvTextOpen) && !this._kvExpanded)
+         {
+            if(k == Keyboard.UP && (this._kvMode == "B" || !this._kvListOpen))
+            {
+               this._kvSetScroll(this._kvScroll - 60);
+            }
+            else if(k == Keyboard.DOWN && (this._kvMode == "B" || !this._kvListOpen))
+            {
+               this._kvSetScroll(this._kvScroll + 60);
+            }
+            else if(k == Keyboard.PAGE_UP)
+            {
+               this._kvSetScroll(this._kvScroll - this._kvTextView * 0.9);
+            }
+            else if(k == Keyboard.PAGE_DOWN)
+            {
+               this._kvSetScroll(this._kvScroll + this._kvTextView * 0.9);
+            }
+         }
+      }
+
+      private function _kvTestAllowed() : Boolean
+      {
+         var p:* = this.parent;
+         var n:int = 0;
+         while(p != null && n < 8)
+         {
+            try
+            {
+               if(p.TerminalBridgeTest is Function)
+               {
+                  return String(p.TerminalBridgeTest()) == "1";
+               }
+            }
+            catch(e:Error)
+            {
+            }
+            p = p.parent;
+            n++;
+         }
+         return false;
+      }
+
+      private function _kvLog(param1:String) : void
+      {
+         var p:* = this.parent;
+         var n:int = 0;
+         while(p != null && n < 8)
+         {
+            try
+            {
+               if(p.TerminalBridgeLog is Function)
+               {
+                  p.TerminalBridgeLog(param1);
+                  return;
+               }
+            }
+            catch(e:Error)
+            {
+            }
+            p = p.parent;
+            n++;
+         }
+      }
+
+      // ---------------------------------------------------------------------
+      // Einlese-Test (Taste Y, nur im Testmodus): waehlt jeden Eintrag der Liste
+      // nacheinander, liest die Seite, geht zurueck. Nur Log, keine Anzeige.
+      // ---------------------------------------------------------------------
+      private var _kvCr:Object = null;
+
+      private function _kvCrawlStart() : void
+      {
+         var d:Object = this.KioskData;
+         if(this._kvCr != null || d == null || this._kvTest || d.aIcons == null || d.aIcons.length < 1)
+         {
+            return;
+         }
+         this._kvCr = {
+            "base":this._kvSnap(d),
+            "i":-1,
+            "phase":"back",
+            "res":new Array(d.aIcons.length),
+            "tmr":new Timer(2500,1)
+         };
+         this._kvCr.tmr.addEventListener("timer",this._kvCrawlTimeout);
+         this._kvLog("KV crawl start n=" + d.aIcons.length + " header=" + d.sHeader);
+         this._kvCrawlNext();
+      }
+
+      private function _kvCrawlNext() : void
+      {
+         var cr:Object = this._kvCr;
+         var icons:Array = cr.base.aIcons;
+         var e:Object = null;
+         cr.i++;
+         while(cr.i < icons.length && icons[cr.i].bIsLocked == true)
+         {
+            cr.i++;
+         }
+         if(cr.i >= icons.length)
+         {
+            this._kvCrawlEnd("done");
+            return;
+         }
+         e = icons[cr.i];
+         cr.phase = "sel";
+         cr.tmr.reset();
+         cr.tmr.start();
+         dispatchEvent(new CustomEvent(MENU_ITEM_CLICK_EVENT,{
+            "iconId":e.iIconId,
+            "parentStackLevel":e.iParentStackLevel
+         },true,true));
+      }
+
+      private function _kvCrawlData(param1:Object) : Boolean
+      {
+         var cr:Object = this._kvCr;
+         var b:String = null;
+         if(cr == null)
+         {
+            return false;
+         }
+         cr.tmr.reset();
+         if(cr.phase == "sel")
+         {
+            b = param1.sBody == null ? "" : String(param1.sBody);
+            cr.res[cr.i] = {
+               "body":b,
+               "kids":(param1.aIcons == null ? 0 : param1.aIcons.length)
+            };
+            cr.phase = "back";
+            cr.tmr.start();
+            BSUIDataManager.dispatchEvent(new CustomEvent("TerminalMenu_CancelEvent",{}));
+            return true;
+         }
+         this._kvCrawlNext();
+         return true;
+      }
+
+      private function _kvCrawlTimeout(param1:Event) : void
+      {
+         if(this._kvCr != null)
+         {
+            this._kvCrawlEnd("timeout in phase " + this._kvCr.phase + " at " + this._kvCr.i);
+         }
+      }
+
+      private function _kvCrawlEnd(param1:String) : void
+      {
+         var base:Object = this._kvCr.base;
+         var res:Array = this._kvCr.res;
+         var i:int = 0;
+         var r:Object = null;
+         var locked:Boolean = false;
+         this._kvCr.tmr.stop();
+         this._kvCr.tmr.removeEventListener("timer",this._kvCrawlTimeout);
+         this._kvCr = null;
+         this._kvLog("KV crawl end: " + param1);
+         if(param1 == "done" && this._kvDb != null)
+         {
+            while(i < base.aIcons.length)
+            {
+               r = res[i];
+               locked = base.aIcons[i].bIsLocked == true;
+               this._kvDb.pages[i] = r == null || locked ? {
+                  "locked":locked,
+                  "kids":0,
+                  "body":""
+               } : {
+                  "locked":false,
+                  "kids":r.kids,
+                  "body":r.body
+               };
+               i++;
+            }
+            this._kvFinishDb(null);
+            return;
+         }
+         this._kvDb = null;
+         this._kvSetData(base);
+      }
+
+      // ---------------------------------------------------------------------
+      // Datenbankansicht (Taste Y): Liste links, Detail rechts, Suche, Vergleich
+      // ---------------------------------------------------------------------
+      private function _kvDbCanStart(param1:int = 3) : Boolean
+      {
+         var d:Object = this.KioskData;
+         return this._kvDb == null && this._kvCr == null && d != null && d.aIcons != null && d.aIcons.length >= param1 && (this._kvMode == "A" || this._kvMode == "D") && this._kvListOpen && !this._kvExpanded;
+      }
+
+      // The ini decides: [Database] Headers= in TerminalBgBridge.ini (asked through the DLL)
+      private function _kvDbWanted(param1:String) : Boolean
+      {
+         var p:* = this.parent;
+         var n:int = 0;
+         while(p != null && n < 8)
+         {
+            try
+            {
+               if(p.TerminalBridgeTest is Function)
+               {
+                  return String(p.TerminalBridgeTest(param1)) == "1";
+               }
+            }
+            catch(e:Error)
+            {
+               this._kvLog("KV dbw err " + e.errorID + " " + e.message);
+            }
+            p = p.parent;
+            n++;
+         }
+         return false;
+      }
+
+      private function _kvDbAuto(param1:Object) : void
+      {
+         if(this._kvDb != null || this._kvCr != null || this._kvTest || param1.aIcons == null || param1.aIcons.length < 1)
+         {
+            return;
+         }
+         if(this._kvDbWanted(String(param1.sHeader)))
+         {
+            this._kvDbStart(false,1);
+         }
+      }
+
+      private var _kvAwaitT:int = 0;
+
+      private function _kvPressOk() : Boolean
+      {
+         if(this._kvAwaitT > 0 && getTimer() - this._kvAwaitT < 1200)
+         {
+            return false;
+         }
+         this._kvAwaitT = getTimer();
+         return true;
+      }
+
+      // Die Engine ueberschreibt ihr Datenobjekt beim Seitenwechsel: immer eine Kopie merken.
+      private function _kvSnap(param1:Object) : Object
+      {
+         var out:Array = new Array();
+         var i:int = 0;
+         var o:Object = null;
+         var e:Object = null;
+         var k:String = null;
+         while(i < param1.aIcons.length)
+         {
+            e = param1.aIcons[i];
+            o = new Object();
+            for(k in e)
+            {
+               o[k] = e[k];
+            }
+            out.push(o);
+            i++;
+         }
+         return {
+            "sHeader":param1.sHeader,
+            "sBody":param1.sBody,
+            "aIcons":out
+         };
+      }
+
+      private function _kvDbSame(param1:Object, param2:Object) : Boolean
+      {
+         var b:Object = param1.base;
+         return param2 != null && param2.aIcons != null && param2.sHeader == b.sHeader && param2.aIcons.length == b.aIcons.length && (b.aIcons.length == 0 || String(param2.aIcons[0].sIconName) == String(b.aIcons[0].sIconName));
+      }
+
+      private function _kvDbRoute(param1:Object) : Boolean
+      {
+         var keep:Object = null;
+         if(this._kvDb != null)
+         {
+            if(this._kvDbSame(this._kvDb,param1))
+            {
+               this._kvDb.base = this._kvSnap(param1);
+               return true;
+            }
+            this._kvDbKeep = param1.aIcons != null && param1.aIcons.length == 0 ? this._kvDb : null;
+            this._kvDb = null;
+            return false;
+         }
+         if(this._kvDbKeep != null && param1.aIcons != null && param1.aIcons.length > 0 && !this._kvDbSame(this._kvDbKeep,param1))
+         {
+            this._kvDbKeep = null;
+         }
+         if(this._kvDbKeep != null && this._kvDbSame(this._kvDbKeep,param1))
+         {
+            keep = this._kvDbKeep;
+            this._kvDbKeep = null;
+            keep.base = this._kvSnap(param1);
+            keep.typing = false;
+            keep.mark = -1;
+            this._kvDb = keep;
+            this._kvDbRebuild();
+            return true;
+         }
+         return false;
+      }
+
+      private function _kvFinishDb(param1:Event) : void
+      {
+         if(this._kvDb != null)
+         {
+            this._kvDbApply();
+         }
+      }
+
+      private function _kvDbStart(param1:Boolean = false, param2:int = 3) : void
+      {
+         var d:Object = this.KioskData;
+         var n:int = 0;
+         var i:int = 0;
+         var locked:Boolean = false;
+         if(!this._kvDbCanStart(param2))
+         {
+            return;
+         }
+         n = d.aIcons.length;
+         this._kvDb = {
+            "base":this._kvSnap(d),
+            "pages":new Array(n),
+            "q":"",
+            "typing":param1,
+            "mark":-1,
+            "idx":null,
+            "sel":0,
+            "busy":false
+         };
+         if(this._kvTest)
+         {
+            while(i < n)
+            {
+               locked = d.aIcons[i].bIsLocked == true;
+               this._kvDb.pages[i] = {
+                  "locked":locked,
+                  "kids":0,
+                  "body":locked ? "" : "Test text for entry " + (i + 1) + ". This is a placeholder description that is long enough to wrap over several lines in the detail pane, so the layout and the scrolling can be checked without a real terminal."
+               };
+               i++;
+            }
+            this._kvDbApply();
+            return;
+         }
+         this._kvCrawlStart();
+         if(this._kvCr == null)
+         {
+            this._kvDb = null;
+         }
+      }
+
+      private function _kvDbExit() : void
+      {
+         var base:Object = null;
+         if(this._kvDb == null)
+         {
+            return;
+         }
+         base = this._kvDb.base;
+         this._kvDb = null;
+         this._kvSetData(base);
+      }
+
+      private function _kvDbApply() : void
+      {
+         var db:Object = this._kvDb;
+         var q:String = db.q.toLowerCase();
+         var idx:Array = new Array();
+         var i:int = 0;
+         var p:Object = null;
+         var nm:String = null;
+         while(i < db.base.aIcons.length)
+         {
+            p = db.pages[i];
+            nm = String(db.base.aIcons[i].sIconName).toLowerCase();
+            if(q == "" || nm.indexOf(q) >= 0 || !p.locked && p.body != null && String(p.body).toLowerCase().indexOf(q) >= 0)
+            {
+               idx.push(i);
+            }
+            i++;
+         }
+         db.idx = idx;
+         db.sel = 0;
+         this._kvDbRebuild();
+      }
+
+      private function _kvDbText(param1:int) : String
+      {
+         var p:Object = this._kvDb.pages[param1];
+         if(p.locked)
+         {
+            return "This entry is locked. Select it to try hacking it.";
+         }
+         if(p.kids > 0)
+         {
+            return "This entry opens a submenu with " + p.kids + (p.kids == 1 ? " option" : " options") + ". Select it to open.";
+         }
+         if(p.body == null || p.body == "")
+         {
+            return "This entry has no text.";
+         }
+         return p.body;
+      }
+
+      private function _kvDbBody() : String
+      {
+         var db:Object = this._kvDb;
+         if(db.mark >= 0)
+         {
+            return "-";
+         }
+         if(db.idx.length == 0)
+         {
+            return "No entries match your search.";
+         }
+         return this._kvDbText(db.idx[db.sel]);
+      }
+
+      private function _kvDbRebuild() : void
+      {
+         var db:Object = this._kvDb;
+         var src:Array = db.base.aIcons;
+         var out:Array = new Array();
+         var i:int = 0;
+         var o:Object = null;
+         var e:Object = null;
+         var k:String = null;
+         while(i < db.idx.length)
+         {
+            e = src[db.idx[i]];
+            o = new Object();
+            for(k in e)
+            {
+               o[k] = e[k];
+            }
+            o.sIconName = String(e.sIconName) + (db.mark == db.idx[i] ? "  (marked)" : "");
+            out.push(o);
+            i++;
+         }
+         db.sel = Math.max(0,Math.min(db.sel,out.length - 1));
+         db.busy = true;
+         try
+         {
+            this._kvSetData({
+               "sHeader":db.base.sHeader,
+               "sBody":this._kvDbBody(),
+               "aIcons":out,
+               "kvDb":true
+            });
+            if(out.length > 0)
+            {
+               this.ButtonList.selectedIndex = db.sel;
+            }
+            if(db.mark >= 0)
+            {
+               this._kvDbCols();
+            }
+         }
+         catch(err:Error)
+         {
+            this._kvLog("KV ERR rebuild " + err.errorID + ": " + err.message + " " + err.getStackTrace());
+            this.Title = "ERR " + err.errorID + ": " + err.message;
+         }
+         db.busy = false;
+      }
+
+      private function _kvDbShow() : void
+      {
+         this.KioskData.sBody = this._kvDbBody();
+         this.ClearBodyText();
+         this.SetBodyText(this.KioskData.sBody);
+         this._kvScroll = 0;
+         this._kvLayoutText(this._kvGeo);
+         this._kvBuildPrompt();
+      }
+
+      private function _kvOnSel(param1:Event) : void
+      {
+         var i:int = 0;
+         var db:Object = this._kvDb;
+         if(db == null || db.busy || db.idx == null)
+         {
+            return;
+         }
+         i = this.ButtonList.selectedIndex;
+         if(i >= 0 && i < db.idx.length && i != db.sel)
+         {
+            db.sel = i;
+            if(db.mark >= 0)
+            {
+               this._kvDbCols();
+               this._kvBuildPrompt();
+            }
+            else
+            {
+               this._kvDbShow();
+            }
+         }
+      }
+
+      private function _kvDbSearch() : void
+      {
+         if(this._kvDb == null || this._kvDb.typing)
+         {
+            return;
+         }
+         this._kvDb.typing = true;
+         this._kvDbRebuild();
+      }
+
+      private function _kvTypeKey(param1:KeyboardEvent) : void
+      {
+         var db:Object = this._kvDb;
+         var k:uint = param1.keyCode;
+         var c:uint = param1.charCode;
+         var ch:String = "";
+         if(k == Keyboard.ENTER)
+         {
+            this._kvPendE = false;
+            this._kvSwallowT = getTimer();
+            db.typing = false;
+            this._kvDbRebuild();
+         }
+         else if(k == Keyboard.BACKSPACE)
+         {
+            db.q = db.q.substr(0,db.q.length - 1);
+            this._kvDbApply();
+         }
+         else
+         {
+            if(c >= 32 && c < 127)
+            {
+               ch = String.fromCharCode(c).toLowerCase();
+            }
+            else if(k >= 65 && k <= 90 || k >= 48 && k <= 57 || k == 32)
+            {
+               ch = String.fromCharCode(k).toLowerCase();
+            }
+            this._kvAddChar(ch);
+         }
+         param1.stopPropagation();
+      }
+
+      private var _kvPendE:Boolean = false;
+
+      private var _kvSwallowT:int = -10000;
+
+      private function _kvAddChar(param1:String) : void
+      {
+         var db:Object = this._kvDb;
+         if(db != null && param1 != "" && db.q.length < 40)
+         {
+            db.q += param1;
+            this._kvDbApply();
+         }
+      }
+
+      // E, A, D, W, S kommen nur als Engine-Ereignisse (Accept, Left, Right, Up, Down),
+      // nicht als Tastendruck. Accept kann auch von Enter kommen: erst im naechsten
+      // Bild eintragen, wenn bis dahin kein rohes Enter eingetroffen ist.
+      private function _kvTypeEvent(param1:String) : void
+      {
+         if(param1 == "Accept")
+         {
+            this._kvPendE = true;
+            this.removeEventListener(Event.ENTER_FRAME,this._kvPendTick);
+            this.addEventListener(Event.ENTER_FRAME,this._kvPendTick);
+         }
+         else if(param1 == "Left")
+         {
+            this._kvAddChar("a");
+         }
+         else if(param1 == "Right")
+         {
+            this._kvAddChar("d");
+         }
+         else if(param1 == "Up")
+         {
+            this._kvAddChar("w");
+         }
+         else if(param1 == "Down")
+         {
+            this._kvAddChar("s");
+         }
+      }
+
+      private function _kvPendTick(param1:Event) : void
+      {
+         this.removeEventListener(Event.ENTER_FRAME,this._kvPendTick);
+         if(this._kvPendE)
+         {
+            this._kvPendE = false;
+            if(this._kvDb != null && this._kvDb.typing)
+            {
+               this._kvAddChar("e");
+            }
+         }
+      }
+
+      private function _kvDbMark() : void
+      {
+         var db:Object = this._kvDb;
+         var bi:int = 0;
+         if(db == null)
+         {
+            return;
+         }
+         if(db.mark >= 0)
+         {
+            db.mark = -1;
+         }
+         else
+         {
+            if(db.idx.length == 0)
+            {
+               return;
+            }
+            bi = db.idx[db.sel];
+            if(db.pages[bi].locked || db.pages[bi].kids > 0)
+            {
+               return;
+            }
+            db.mark = bi;
+         }
+         this._kvDbRebuild();
+      }
+
+      private function _kvAddText(param1:String, param2:Number, param3:Number, param4:Number) : Number
+      {
+         var tok:Object = GenesisTerminalShared.GetNextToken(param1.split("\r").join(" "));
+         var entry:MovieClip = null;
+         var tf:TextField = null;
+         var fmt:TextFormat = null;
+         var y:Number = param3;
+         while(tok.type != GenesisTerminalShared.DT_INVALID)
+         {
+            entry = null;
+            if(tok.type == GenesisTerminalShared.DT_BODY_TEXT)
+            {
+               entry = new KioskBodyTextEntry(tok,100);
+               tf = entry.Text_tf as TextField;
+               tf.multiline = true;
+               tf.wordWrap = true;
+               tf.width = param4;
+               fmt = tf.getTextFormat();
+               fmt.size = this._kvTextFont;
+               tf.setTextFormat(fmt);
+               tf.height = Math.ceil(tf.textHeight) + 8;
+            }
+            if(entry != null)
+            {
+               entry.x = param2;
+               entry.y = y;
+               y += entry.height + 14;
+               this.PageContent.addChild(entry);
+            }
+            tok = GenesisTerminalShared.GetNextToken(tok.resultStr);
+         }
+         return y;
+      }
+
+      private function _kvDbCols() : void
+      {
+         var db:Object = this._kvDb;
+         var list:Array = new Array();
+         var labs:Array = new Array();
+         var n:int = 0;
+         var c:int = 0;
+         var cw:Number = 0;
+         var y:Number = 0;
+         var maxY:Number = 0;
+         list.push(db.mark);
+         labs.push("MARKED: ");
+         if(db.idx.length > 0 && db.idx[db.sel] != db.mark)
+         {
+            list.push(db.idx[db.sel]);
+            labs.push("CURRENT: ");
+         }
+         n = list.length;
+         this.ClearBodyText();
+         cw = Math.floor((this._kvViewW - (n - 1) * KV_GAP) / n);
+         while(c < n)
+         {
+            y = this._kvAddText(labs[c] + String(db.base.aIcons[list[c]].sIconName).toUpperCase(),c * (cw + KV_GAP),0,cw);
+            y = this._kvAddText(this._kvDbText(list[c]),c * (cw + KV_GAP),y,cw);
+            maxY = Math.max(maxY,y);
+            c++;
+         }
+         this._kvTextTotal = Math.max(0,maxY - 14);
+         this._kvScroll = 0;
+         this._kvLayoutText(this._kvGeo);
+      }
+
+      private function _kvNextTest() : void
+      {
+         var counts:Array = [0,1,2,3,4,5,11,12,13,40,1,3,6,12,40];
+         var bodies:Array = [1,1,1,1,1,1,1,1,1,1,0,0,0,0,0];
+         var step:int = (this._kvTestStep + 1) % counts.length;
+         var n:int = counts[step];
+         var names:Array = ["Welcome to New Atlantis","Our Shared History","Corporate Directory","Other Buildings and Services","Transit Map","Security Notices","Restricted Archive","Events Calendar"];
+         var icons:Array = new Array();
+         var i:int = 0;
+         var para:String = "Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.\n";
+         var body:String = "";
+         var data:Object = new Object();
+         this._kvTestStep = step;
+         while(i < n)
+         {
+            icons.push({
+               "sIconName":names[i % names.length] + (n > 8 ? " " + (i + 1) : ""),
+               "iIconId":i,
+               "iParentStackLevel":0,
+               "bIsLocked":i == 2,
+               "iIconStyle":0
+            });
+            i++;
+         }
+         if(bodies[step] == 1)
+         {
+            body = para;
+            i = 0;
+            while(i < (n == 0 || n > 8 ? 12 : 1))
+            {
+               body += "\n" + para;
+               i++;
+            }
+         }
+         data.sHeader = "Test " + (step + 1) + ": " + n + " entries" + (bodies[step] == 1 ? " + text" : "");
+         data.sBody = body;
+         data.aIcons = icons;
+         data.bUseKioskLongEntry = false;
+         this._kvTestCall = true;
+         this.SetData(data);
+         this._kvTestCall = false;
+      }
+

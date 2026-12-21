@@ -1,0 +1,27 @@
+0.17.2
+Fix: the blurred world picture stayed black for players who install mods by hand. The plugin writes the picture to Data\textures\interface, but did not create that folder if it was missing. It does now. Thanks to VM for the logs.
+
+0.17.1
+Ultrawide fix: the world picture was shifted to the right on 21:9 screens. It is now centred on the screen. Thanks to Doombringer88 for testing.
+
+0.17
+Crash fix attempt: the plugin no longer touches menus on the game's loading thread when a menu is created. That work now runs on the main thread, inside the game's own menu update. Other mod authors and I traced several crashes and a hang on a black loading screen to this kind of access. Not proven, but a likely cause. If you notice new problems when menus open, set bMovieOnMain=0 in the INI ([Live]) to get the old behaviour back, and please tell me.
+Ultrawide (21:9) support: the blurred world picture now fills the whole screen width instead of only the middle 16:9 part (requested by a user). Not tested on a real ultrawide screen yet, feedback welcome.
+Fix: closing the Data Menu no longer leaves the character preview on a dark blue box without the tablet frame for a few frames.
+
+0.16
+New installer option (requested by a user): remove the "STARWARE" lettering from the bottom edge of the tablet frame and put the blue button in the middle.
+Fix: with the Terminals only option, the vanilla inventory and the Data Menu are no longer fitted into the tablet frame (they stay completely vanilla, or whatever inventory mod you use, for example StarUI Inventory).
+
+0.15
+Fix: with the Terminals only option, my other menu mods (Skill Menu UI, Inventory Menu UI Overhaul) no longer switch their own menus to the terminal look. The plugin now tells them whether the Terminals + menus option is installed. Needs the matching updates of those mods.
+
+0.14
+New: containers that a mod opens from a terminal option (for example Techrunner) now open in the tablet view with the world picture behind them, instead of full screen after you leave the terminal. TAB (or hold TAB) goes straight back to the game. Needs Inventory Menu UI Overhaul; without it the container stays vanilla full screen as before.
+New INI options in [Live]: bTerminalContainer (1 = on), bContainerCloseTerminal (1 = the terminal is closed when the container opens), bBarterFullCover (trader menu cover, default unchanged).
+
+0.13
+FOMOD now has two named choices: Terminals only, and Terminals + menus.
+Heartbeat runs before the menu update (no grey frame when the Mission Board opens).
+Crash fix: the menu pointer of the add-on is no longer kept after the menu has closed (Fuel Market kiosk).
+Genesis terminal frame position corrected.

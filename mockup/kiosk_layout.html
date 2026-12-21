@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kiosk Layout Sketch</title>
+<style>
+:root{--bg:#8f9794;--panel:rgba(225,236,233,.8);--ink:#2f4543;--row:#2f3837;--rowhi:#667a74;--line:#5c6e6a;--bar:#232a29}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 16px;background:#1b1f1e;color:#cfd8d5;font:14px/1.4 system-ui,sans-serif}
+h2{font-weight:600;margin:28px auto 8px;max-width:960px}
+p.n{max-width:960px;margin:0 auto 10px;color:#9fb0ab}
+/* Real 1920x1080 pixel values, shown at 50% */
+.wrap{width:960px;height:540px;margin:0 auto}
+.screen{position:relative;width:1920px;height:1080px;transform:scale(.5);transform-origin:0 0;background:var(--bg);
+ background-image:linear-gradient(rgba(0,0,0,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(0,0,0,.06) 1px,transparent 1px);background-size:28px 28px;overflow:hidden;border-radius:12px}
+.title{position:absolute;top:30px;left:0;right:0;text-align:center;font-size:56px;color:var(--ink)}
+.panel{position:absolute;top:170px;left:110px;right:110px;bottom:170px;display:flex;gap:14px}
+.box{background:var(--panel);backdrop-filter:blur(8px);border-radius:8px;padding:28px}
+.list{width:560px;flex:none;display:flex;flex-direction:column;gap:3px;overflow:hidden;position:relative;padding-right:22px}
+.tiles{width:560px;flex:none;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(5,1fr);gap:10px;position:relative;padding-right:22px}
+.tile{background:var(--row);color:#e8efed;font-size:18px;border-radius:4px;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px}
+.tile.hi{background:var(--rowhi)}.tile.lock{opacity:.45}
+.row{flex:1;min-height:0;background:var(--row);color:#e8efed;font-size:18px;display:flex;align-items:center;padding:0 14px;border-radius:3px;justify-content:space-between}
+.row.hi{background:var(--rowhi)}.row.lock{opacity:.45}
+.sb{position:absolute;right:0;top:0;bottom:0;width:8px;background:rgba(0,0,0,.12);border-radius:4px}
+.sb i{position:absolute;left:0;right:0;top:0;height:35%;background:var(--line);border-radius:4px}
+/* text box: scrolling body + reserved footer strip for the size button */
+.tbox{flex:1;display:flex;flex-direction:column;padding-bottom:0}
+.tbody{flex:1;position:relative;overflow:hidden;color:var(--ink);font-size:22px;line-height:1.35;padding-right:26px}
+.tbody p{margin:0 0 14px}
+.tbody .sb{bottom:14px}
+.tfoot{flex:none;height:64px;border-top:1px solid rgba(47,69,67,.2);display:flex;align-items:center}
+.list.nosb{width:538px;padding-right:0}
+.row.fixed{flex:none;height:30px}
+.panel.solo{left:460px;right:460px;flex-direction:column}
+.panel.solo .list,.panel.solo .tiles{width:100%;flex:1;min-height:0}
+.panel.solo .tiles{grid-template-columns:repeat(4,1fr)}
+.solo-foot{flex:none;height:64px;display:flex;align-items:center;gap:10px}
+.tfoot{gap:10px}
+.ibtn{display:inline-flex;align-items:center;background:rgba(47,69,67,.14);border-radius:4px;padding:4px 14px;color:var(--ink);font-size:20px;font-weight:600}
+.ibtn.on{background:rgba(47,69,67,.4);color:#fff}
+.aa{margin-left:6px;display:inline-flex;align-items:baseline;gap:2px;background:rgba(47,69,67,.14);border-radius:4px;padding:4px 14px;color:var(--ink);font-size:20px;font-weight:600}
+.aa small{font-size:14px}
+/* vanilla prompt bar, unchanged */
+.bar{position:absolute;left:0;right:0;bottom:0;height:90px;background:var(--bar);color:#9fb0ab;font-size:20px;display:flex;align-items:center;justify-content:flex-end;padding-right:100px;gap:12px}
+.key{border:2px solid #9fb0ab;border-radius:10px;padding:6px 16px;font-size:18px}
+.btn{position:absolute;left:50%;transform:translateX(-50%);background:#667a74;color:#fff;border-radius:3px;padding:12px 90px;font-size:22px}
+.brow{position:absolute;left:110px;right:110px;bottom:120px;display:flex;gap:14px;justify-content:center}
+.brow .b{flex:0 1 410px;background:var(--row);color:#e8efed;border-radius:3px;height:44px;display:flex;align-items:center;justify-content:center;font-size:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 14px}
+.brow .b.hi{background:var(--rowhi)}
+</style></head><body>
+
+<h2>A: List + text (e.g. New Atlantis Information)</h2>
+<p class="n">The list floats on the background (no box); its rows share the height of the text box, so top and bottom are flush with it. Bottom left of the text box: list/tile toggle, then the "Aa" size button, in a reserved strip the text never covers.</p>
+<div class="wrap"><div class="screen"><div class="title">New Atlantis Information</div>
+ <div class="panel">
+  <div class="list">
+   <div class="row hi">Welcome to New Atlantis</div><div class="row">Our Shared History</div><div class="row">Corporate Directory</div>
+   <div class="row">Other Buildings and Services</div><div class="row">Transit Map</div><div class="row">Security Notices</div>
+   <div class="row lock">Restricted Archive <span>🔒</span></div><div class="row">Events Calendar</div><div class="row">Lodging</div>
+   <div class="row">Dining</div><div class="row">Medical</div><div class="row">Lost and Found</div><div class="row">Contact</div><div class="row">Legal</div>
+   <div class="row">Districts</div><div class="row">Landing Services</div><div class="row">Shops</div><div class="row">Bank</div>
+   <div class="row">Museum</div><div class="row">Parks</div><div class="row">Education</div><div class="row">Careers</div><div class="row">Feedback</div><div class="row">About this terminal</div>
+   <div class="sb"><i style="height:60%"></i></div>
+  </div>
+  <div class="box tbox"><div class="tbody"><p>Hello!</p><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p><p>New Atlantis was founded in the year 2160, a mere four years after we first arrived in the Alpha Centauri star system. If you're a resident, then you're already familiar with your fantastic home!</p></div>
+   <div class="tfoot"><div class="ibtn on">&#9776;</div><div class="ibtn">&#9638;</div><div class="aa"><small>A</small>A</div></div></div>
+ </div>
+ <div class="bar"><span>BACK<br>HOLD TO EXIT</span><span class="key">TAB</span></div></div></div>
+
+<h2>A2: Same screen, tile mode</h2>
+<p class="n">Toggle switched to tiles: 3 x 5 grid, also flush with the text box. Same position for the toggle and "Aa".</p>
+<div class="wrap"><div class="screen"><div class="title">New Atlantis Information</div>
+ <div class="panel"><div class="tiles"><div class="tile hi">Welcome to New Atlantis</div><div class="tile">Our Shared History</div><div class="tile">Corporate Directory</div><div class="tile">Other Buildings and Services</div><div class="tile">Transit Map</div><div class="tile">Security Notices</div><div class="tile lock">Restricted Archive 🔒</div><div class="tile">Events Calendar</div><div class="tile">Lodging</div><div class="tile">Dining</div><div class="tile">Medical</div><div class="tile">Lost and Found</div><div class="tile">Contact</div><div class="tile">Legal</div><div class="tile">Districts</div><div class="sb"><i style="height:60%"></i></div></div>
+  <div class="box tbox"><div class="tbody"><p>Hello!</p><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p></div>
+   <div class="tfoot"><div class="ibtn">&#9776;</div><div class="ibtn on">&#9638;</div><div class="aa"><small>A</small>A</div></div></div></div>
+ <div class="bar"><span>BACK<br>HOLD TO EXIT</span><span class="key">TAB</span></div></div></div>
+
+<h2>A3: Few entries, no scrollbar</h2>
+<p class="n">Gaps are 14 px everywhere: rows to scrollbar, scrollbar to box. With no scrollbar the 22 px strip is dropped and the white box grows by that amount, so the gap row to box stays 14 px.</p>
+<div class="wrap"><div class="screen"><div class="title">New Atlantis Information</div>
+ <div class="panel"><div class="list nosb"><div class="row fixed hi">Welcome to New Atlantis</div><div class="row fixed">Our Shared History</div><div class="row fixed">Corporate Directory</div><div class="row fixed">Other Buildings and Services</div><div class="row fixed">Transit Map</div><div class="row fixed">Security Notices</div><div class="row fixed">Events Calendar</div><div class="row fixed">Lodging</div></div>
+  <div class="box tbox"><div class="tbody"><p>Hello!</p><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p></div>
+   <div class="tfoot"><div class="ibtn on">&#9776;</div><div class="ibtn">&#9638;</div><div class="aa"><small>A</small>A</div></div></div></div>
+ <div class="bar"><span>BACK<br>HOLD TO EXIT</span><span class="key">TAB</span></div></div></div>
+
+<h2>B: Text only (long documents)</h2>
+<p class="n">One scrolling text field. The scrollbar ends above the footer strip, so it never touches the size button.</p>
+<div class="wrap"><div class="screen"><div class="title">Welcome to New Atlantis</div>
+ <div class="panel"><div class="box tbox"><div class="tbody"><p>Hello!</p><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p><p>New Atlantis was founded in the year 2160, a mere four years after we first arrived in the Alpha Centauri star system. If you're a resident, then you're already familiar with your fantastic home! And if you're a visitor, you are an honored guest of the United Colonies, and will be treated as such.</p><p>Our courteous and professional Security personnel can be found all over the city, and it's their job to ensure your time in New Atlantis is joyful, lawful, and productive.</p><p>So as you stroll the streets, or take the NAT train to the city's different districts, know that you are in the embrace of the United Colonies, and couldn't be in better hands.</p>
+ <div class="sb"><i style="height:70%"></i></div></div>
+ <div class="tfoot"><div class="aa"><small>A</small>A</div></div></div></div>
+ <div class="bar"><span>BACK<br>HOLD TO EXIT</span><span class="key">TAB</span></div></div></div>
+
+<h2>C: Text + single action (e.g. GalBank)</h2>
+<p class="n">Box fills the screen down to the button row; with several buttons it shrinks by one row per button.</p>
+<div class="wrap"><div class="screen"><div class="title">GalBank Account Portal Entry</div>
+ <div class="panel" style="bottom:210px"><div class="box tbox"><div class="tbody"><p>Welcome to the GalBank Account Portal.</p><p>Would you like to register for a GalBank Business Account?</p></div>
+ <div class="tfoot"><div class="aa"><small>A</small>A</div></div></div></div>
+ <div class="btn" style="bottom:120px">Open New Account</div>
+ <div class="bar"><span>BACK<br>HOLD TO EXIT</span><span class="key">TAB</span></div></div></div>
+
+<h2>C2: Text + up to 4 buttons side by side</h2>
+<p class="n">1-4 entries with text: one row below the box, equal width (max 410 px each), centred. 5 or more entries switch to layout A.</p>
+<div class="wrap"><div class="screen"><div class="title">New Atlantis Information</div>
+ <div class="panel" style="bottom:210px"><div class="box tbox"><div class="tbody"><p>Welcome to New Atlantis. Please choose a topic below.</p></div>
+ <div class="tfoot"><div class="aa" style="margin-left:0"><small>A</small>A</div></div></div></div>
+ <div class="brow"><div class="b hi">Welcome to New Atlantis</div><div class="b">Our Shared History</div><div class="b">Corporate Directory</div><div class="b">Other Buildings and Services</div></div>
+ <div class="bar"><span>BACK<br>HOLD TO EXIT</span><span class="key">TAB</span></div></div></div>
+
+<h2>D: List only, no text</h2>
+<p class="n">1+ entries, no body text: floating list in a centred column. Toggle and "Aa" sit in a strip below it, left aligned (Aa scales the list text here).</p>
+<div class="wrap"><div class="screen"><div class="title">Terminal Directory</div>
+ <div class="panel solo"><div class="list"><div class="row hi">Welcome to New Atlantis</div><div class="row">Our Shared History</div><div class="row">Corporate Directory</div><div class="row">Other Buildings and Services</div><div class="row">Transit Map</div><div class="row">Security Notices</div><div class="row lock">Restricted Archive 🔒</div><div class="row">Events Calendar</div><div class="row">Lodging</div><div class="row">Dining</div><div class="row">Medical</div><div class="row">Lost and Found</div><div class="row">Contact</div><div class="row">Legal</div><div class="row">Districts</div><div class="row">Landing Services</div><div class="row">Shops</div><div class="row">Bank</div><div class="row">Museum</div><div class="row">Parks</div><div class="row">Education</div><div class="row">Careers</div><div class="row">Feedback</div><div class="row">About this terminal</div><div class="sb"><i style="height:60%"></i></div></div><div class="solo-foot"><div class="ibtn on">&#9776;</div><div class="ibtn">&#9638;</div><div class="aa"><small>A</small>A</div></div></div>
+ <div class="bar"><span>BACK<br>HOLD TO EXIT</span><span class="key">TAB</span></div></div></div>
+<h2>D2: Same, tile mode</h2>
+<p class="n">4 columns x 5 rows, same footer.</p>
+<div class="wrap"><div class="screen"><div class="title">Terminal Directory</div>
+ <div class="panel solo"><div class="tiles"><div class="tile hi">Welcome to New Atlantis</div><div class="tile">Our Shared History</div><div class="tile">Corporate Directory</div><div class="tile">Other Buildings and Services</div><div class="tile">Transit Map</div><div class="tile">Security Notices</div><div class="tile lock">Restricted Archive 🔒</div><div class="tile">Events Calendar</div><div class="tile">Lodging</div><div class="tile">Dining</div><div class="tile">Medical</div><div class="tile">Lost and Found</div><div class="tile">Contact</div><div class="tile">Legal</div><div class="tile">Districts</div><div class="tile">Landing Services</div><div class="tile">Shops</div><div class="tile">Bank</div><div class="tile">Museum</div><div class="tile">Parks</div><div class="sb"><i style="height:60%"></i></div></div><div class="solo-foot"><div class="ibtn">&#9776;</div><div class="ibtn on">&#9638;</div><div class="aa"><small>A</small>A</div></div></div>
+ <div class="bar"><span>BACK<br>HOLD TO EXIT</span><span class="key">TAB</span></div></div></div>
+</body></html>

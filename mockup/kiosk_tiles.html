@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kiosk Tiles Concept</title>
+<style>
+:root{--row:#0f2a42;--hi:#1f5f8a;--ink:#2f4543;--panel:rgba(176,190,190,.88)}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 16px;background:#14181c;color:#cfd8d5;font:14px/1.45 system-ui,sans-serif}
+h2{font-weight:600;margin:30px auto 6px;max-width:960px}
+p.n{max-width:960px;margin:0 auto 10px;color:#9fb0ab}
+.wrap{width:960px;height:540px;margin:0 auto}
+.screen{position:relative;width:1920px;height:1080px;transform:scale(.5);transform-origin:0 0;overflow:hidden;border-radius:12px;
+ background:radial-gradient(ellipse at 50% 50%,#1b2a3a,#0b141f 75%)}
+.banner{position:absolute;top:66px;left:170px;right:120px;height:92px;background:#9aa3a6;clip-path:polygon(4% 0,96% 0,100% 100%,0 100%)}
+.title{position:absolute;top:60px;left:0;right:0;text-align:center;font-size:56px;color:var(--ink)}
+.tile{position:absolute;background:var(--row);color:#e8f0ee;display:flex;align-items:center;padding:0 24px;border-radius:3px;overflow:hidden;white-space:nowrap}
+.tile.hi{background:var(--hi)}.tile.lock{opacity:.45}
+.tile.c{justify-content:center;text-align:center;padding:0 14px}
+.box{position:absolute;background:var(--panel);border-radius:3px;padding:28px;color:var(--ink);font-size:22px;line-height:1.35}
+.box p{margin:0 0 14px}
+.sbt{position:absolute;width:8px;background:rgba(0,0,0,.4);border-radius:4px}.sbt i{position:absolute;left:0;right:0;top:0;height:30%;background:#ebf5f2;border-radius:4px}
+.bar{position:absolute;left:0;right:0;bottom:0;height:90px;background:#0b1118;color:#9fb0ab;font-size:20px;display:flex;align-items:center;justify-content:flex-end;padding-right:100px;gap:12px}
+.key{border:2px solid #9fb0ab;border-radius:10px;padding:6px 16px;font-size:18px}
+.tag{position:absolute;left:24px;top:24px;background:rgba(255,255,255,.12);padding:4px 12px;border-radius:4px;font-size:20px;color:#cfd8d5}
+</style></head><body>
+<div id="out"></div>
+<script>
+const NAMES=["Shield System Optimizations","Weapon System Optimizations","Engine Optimizations","Grav Drive Optimizations","Miscellaneous Optimizations","Welcome to New Atlantis","Our Shared History","Corporate Directory","Other Buildings and Services","Transit Map","Security Notices","Events Calendar"];
+const L=160,R=1810,T=190,B=950,H=B-T,W=R-L;
+const TEXT="<p>Select a ship system to optimize:</p><p>Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole. You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p>";
+function font(h){return h>=200?36:h>=110?30:h>=70?26:h>=45?22:18}
+function screen(title,note,n,mode,cols){
+  const rowsWanted=Math.ceil(n/cols);
+  let gap=rowsWanted>=14?3:8, rows=rowsWanted, rowH=(H-(rows-1)*gap)/rows, scroll=false, shown=n;
+  if(rowH<30){gap=3;rowH=30;rows=Math.floor((H+gap)/(30+gap));scroll=true;rowH=(H-(rows-1)*gap)/rows;shown=rows*cols}
+  const sbz=scroll?22:0;
+  const colW=mode==="text"?560-22:1000-22;            // rows incl. no scrollbar strip
+  const listW=colW+sbz;
+  const listX=mode==="text"?L:982-listW/2;
+  const tileW=(colW-(cols-1)*gap)/cols;
+  let h=`<h2>${title}</h2><p class="n">${note}</p><div class="wrap"><div class="screen"><div class="banner"></div><div class="title">Ship Optimization Menu</div>`;
+  for(let i=0;i<Math.min(n,shown);i++){
+    const r=Math.floor(i/cols),c=i%cols;
+    const x=listX+c*(tileW+gap),y=T+r*(rowH+gap);
+    const slim=rowH<=40;
+    h+=`<div class="tile${i===0?" hi":""}${i===2?" lock":""}${cols>1?" c":""}" style="left:${x}px;top:${y}px;width:${tileW}px;height:${rowH}px;font-size:${font(rowH)}px">${NAMES[i%NAMES.length]}${n>12?" "+(i+1):""}</div>`;
+  }
+  if(scroll)h+=`<div class="sbt" style="left:${listX+colW+14}px;top:${T}px;height:${H}px"><i></i></div>`;
+  if(mode==="text"){const bx=listX+listW+14;h+=`<div class="box" style="left:${bx}px;top:${T}px;width:${R-bx}px;height:${H}px">${TEXT}</div>`}
+  h+=`<div class="bar"><span>BACK<br>HOLD TO EXIT</span><span class="key">TAB</span></div></div></div>`;
+  return h;
+}
+const out=document.getElementById("out");
+out.innerHTML=
+ screen("1 entry + text","One tile fills the whole height of the column.",1,"text",1)+
+ screen("2 entries + text","Two tiles share the height.",2,"text",1)+
+ screen("3 entries + text","",3,"text",1)+
+ screen("4 entries + text, option A: stacked","Four tiles in one column (column stays 560 px wide next to the text).",4,"text",1)+
+ screen("4 entries, no text, option B: 2 x 2","Without text the column is 1000 px wide, so a 2 x 2 grid fits. Names are centred in the tiles.",4,"solo",2)+
+ screen("4 entries, no text, option A: stacked","Same screen as a single column.",4,"solo",1)+
+ screen("1 entry, no text","One tile 1000 x 760 px.",1,"solo",1)+
+ screen("5 entries + text","Stacked, rows ~140 px.",5,"text",1)+
+ screen("12 entries + text","Rows ~58 px, font shrinks with the row height.",12,"text",1)+
+ screen("40 entries + text","Rows can not get slimmer than 30 px: from here on the list scrolls (with the scrollbar). This is the current behaviour.",40,"text",1);
+</script>
+</body></html>

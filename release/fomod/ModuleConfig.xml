@@ -1,0 +1,89 @@
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
+  <moduleName>Tablet View For Menus And Terminals</moduleName>
+
+  <!-- always installed: the terminals in the game and the bridge that gives them the world picture.
+       Menus (Data Menu, Powers, Missions) stay untouched; the INI of this part switches the menu
+       features of the bridge off. -->
+  <requiredInstallFiles>
+    <folder source="Base\Interface" destination="Interface" />
+    <folder source="Base\SFSE" destination="SFSE" />
+  </requiredInstallFiles>
+
+  <installSteps order="Explicit">
+    <installStep name="Options">
+      <optionalFileGroups order="Explicit">
+        <group name="Where should the new terminal look be used?" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="Terminals only (recommended)">
+              <description>The terminals in the world (kiosk terminals, Mission Board, Research, ship terminal) get the new tablet look with a live world picture.
+
+The Data Menu, Inventory, Skills, Powers and Missions stay completely vanilla. Choose this if you only want the terminals redesigned.</description>
+              <files />
+              <typeDescriptor>
+                <type name="Recommended" />
+              </typeDescriptor>
+            </plugin>
+            <plugin name="Terminals + menus">
+              <description>Everything from "Terminals only", plus the Data Menu, Powers and Missions in the same terminal look, and own quick keys (F1 Missions, F2 Inventory, F3 Ship, F4 Skills, F19 Powers, changeable in TerminalBgBridge.ini, section [Keys]). Unbind the game's Quick-* keys for them (Settings > Bindings).
+
+Replaces no menu file: the terminal view is loaded into the vanilla menus at runtime (terminaladdon.swf), so menu mods like Compact Mission Menu keep working.</description>
+              <conditionFlags>
+                <flag name="menus">on</flag>
+              </conditionFlags>
+              <files>
+                <folder source="TerminalMenus\Interface" destination="Interface" priority="0" />
+                <!-- the INI of this part replaces the base INI (menu features on) -->
+                <file source="TerminalMenus\SFSE\Plugins\TerminalBgBridge.ini" destination="SFSE\Plugins\TerminalBgBridge.ini" priority="1" />
+              </files>
+              <typeDescriptor>
+                <type name="Optional" />
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+    <installStep name="Frame label">
+      <optionalFileGroups order="Explicit">
+        <group name="Label on the bottom edge of the tablet frame" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="Keep the STARWARE label (default)">
+              <description>The tablet frame keeps the "STARWARE" lettering with the blue button next to it.</description>
+              <files />
+              <typeDescriptor>
+                <type name="Recommended" />
+              </typeDescriptor>
+            </plugin>
+            <plugin name="Remove the label, center the button">
+              <description>Removes the "STARWARE" lettering from the bottom edge of the tablet frame and puts the blue button in the middle.</description>
+              <conditionFlags>
+                <flag name="nobrand">on</flag>
+              </conditionFlags>
+              <files>
+                <file source="NoBrand\Interface\terminaladdon.swf" destination="Interface\terminaladdon.swf" priority="2" />
+              </files>
+              <typeDescriptor>
+                <type name="Optional" />
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+
+  <!-- the cover (only installed with "Terminals + menus") gets the same label change -->
+  <conditionalFileInstalls>
+    <patterns>
+      <pattern>
+        <dependencies operator="And">
+          <flagDependency flag="menus" value="on" />
+          <flagDependency flag="nobrand" value="on" />
+        </dependencies>
+        <files>
+          <file source="NoBrand\InterfaceMenus\terminalcover.swf" destination="Interface\terminalcover.swf" priority="2" />
+        </files>
+      </pattern>
+    </patterns>
+  </conditionalFileInstalls>
+</config>

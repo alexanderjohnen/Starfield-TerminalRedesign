@@ -1,0 +1,444 @@
+      // ======================================================================
+      // Fenster-Schicht: Terminal als Bildschirm im Rahmen (Terminal-Redesign)
+      // Die Wurzel wird verkleinert. Alles liegt in Bildschirmkoordinaten
+      // (1920 x 1080): _wBack hinter dem Inhalt (Hintergrund), _wFront ueber
+      // dem Inhalt (deckt alles ausserhalb des Bildschirms ab und zeichnet
+      // den Rahmen). Masken wirken in dieser Scaleform-Version nicht;
+      // ueberlappende Rechtecke nie in EINER Fuellung zeichnen (Even-Odd).
+      // ======================================================================
+      private static const W_S:Number = 0.7708;
+
+      private static const W_OX:Number = 220;
+
+      private static const W_OY:Number = 92;
+
+      private static const W_CX:Number = 212.3;
+
+      private static const W_CY:Number = 102.6;
+
+      private static const W_DY:Number = 18;
+
+      private static const W_NAVY:uint = 660001;
+
+      private static const W_BODY:uint = 7237490;
+
+      private static const W_LIGHT:uint = 11119276;
+
+      private static const W_EDGE:uint = 4868942;
+
+      private static const W_RECESS:uint = 8224385;
+
+      private static const W_RIM:uint = 10527139;
+      
+      private static const W_NOTCH:uint = 5526874;
+
+
+      private static const W_TAB:uint = 10198174;
+
+      private static const W_TAB_E:uint = 6053216;
+
+      private static const W_LBL_D:uint = 3684924;
+
+      private static const W_LBL_L:uint = 10856104;
+
+      private static const W_LED:uint = 6273206;
+
+      private static const W_LED_E:uint = 11920608;
+
+      private static const W_XL:Number = 160;
+
+      private static const W_XR:Number = 1760;
+
+      private static const W_YT:Number = 36;
+
+      private static const W_YB:Number = 1008;
+
+      private static const W_CH:Number = 44;
+
+      private var _wBack:Sprite = null;
+
+      private var _wCover:Sprite = null;
+
+      private var _wCloseN:int = -1;
+
+      public var TerminalBridgeBg:Function;
+
+      public var TerminalBridgeTest:Function;
+
+      public var TerminalBridgeLog:Function;
+
+      private var _wBgN:int = 0;
+
+      private var _wBgState:int = 0;
+
+      private var _wBgLoader:Loader = null;
+
+      private var _wFront:Sprite = null;
+
+      private function _wRect(param1:Graphics, param2:uint, param3:Number, param4:Number, param5:Number, param6:Number) : void
+      {
+         param1.beginFill(param2,1);
+         param1.drawRect(param3,param4,param5,param6);
+         param1.endFill();
+      }
+
+      private function _wPoly(param1:Graphics, param2:uint, param3:Number, param4:Array) : void
+      {
+         var i:int = 2;
+         param1.beginFill(param2,param3);
+         param1.moveTo(param4[0],param4[1]);
+         while(i < param4.length)
+         {
+            param1.lineTo(param4[i],param4[i + 1]);
+            i += 2;
+         }
+         param1.lineTo(param4[0],param4[1]);
+         param1.endFill();
+      }
+
+      private function _wCorner(param1:Graphics, param2:Number, param3:Number, param4:Number, param5:Number, param6:Number) : void
+      {
+         this._wPoly(param1,W_NAVY,1,[param2 - param4 * 3,param3 - param5 * 3,param2 + param4 * param6,param3 - param5 * 3,param2 + param4 * param6,param3,param2,param3 + param5 * param6,param2 - param4 * 3,param3 + param5 * param6]);
+      }
+
+      private function _wRing(param1:Graphics, param2:uint, param3:Number, param4:Number, param5:Number, param6:Number, param7:Number, param8:Number) : void
+      {
+         param1.beginFill(param2,1);
+         param1.moveTo(param3 + param5 * param8,param4);
+         param1.curveTo(param3 + param5 * param8,param4 + param6 * param8 * 0.4142,param3 + param5 * param8 * 0.7071,param4 + param6 * param8 * 0.7071);
+         param1.curveTo(param3 + param5 * param8 * 0.4142,param4 + param6 * param8,param3,param4 + param6 * param8);
+         param1.lineTo(param3,param4 + param6 * param7);
+         param1.curveTo(param3 + param5 * param7 * 0.4142,param4 + param6 * param7,param3 + param5 * param7 * 0.7071,param4 + param6 * param7 * 0.7071);
+         param1.curveTo(param3 + param5 * param7,param4 + param6 * param7 * 0.4142,param3 + param5 * param7,param4);
+         param1.lineTo(param3 + param5 * param8,param4);
+         param1.endFill();
+      }
+      
+      private function _wRound(param1:Graphics, param2:uint, param3:Number, param4:Number, param5:Number, param6:Number, param7:Number) : void
+      {
+         param1.beginFill(param2,1);
+         param1.moveTo(param3,param4);
+         param1.lineTo(param3 + param5 * param7,param4);
+         param1.curveTo(param3 + param5 * param7 * 0.5858,param4,param3 + param5 * param7 * 0.2929,param4 + param6 * param7 * 0.2929);
+         param1.curveTo(param3,param4 + param6 * param7 * 0.5858,param3,param4 + param6 * param7);
+         param1.lineTo(param3,param4);
+         param1.endFill();
+      }
+      
+      private function _wStroke(param1:Graphics, param2:Number, param3:uint, param4:Number, param5:Number, param6:Number, param7:Array) : void
+      {
+         var i:int = 2;
+         param1.lineStyle(param2,param3,0.95);
+         param1.moveTo(param4 + param7[0] * param6,param5 + param7[1] * param6);
+         while(i < param7.length)
+         {
+            param1.lineTo(param4 + param7[i] * param6,param5 + param7[i + 1] * param6);
+            i += 2;
+         }
+         param1.moveTo(0,0);
+         param1.lineStyle(0,0,0);
+         param1.moveTo(0,0);
+      }
+
+      private function _wGlyph(param1:Graphics, param2:String, param3:Number, param4:Number, param5:Number) : void
+      {
+         var th:Number = 3;
+         if(param2 == "S")
+         {
+            this._wStroke(param1,th,W_LBL_D,param3,param4,param5,[8,2,6,0,2,0,0,2,0,4,2,6,6,6,8,8,8,10,6,12,2,12,0,10]);
+         }
+         else if(param2 == "T")
+         {
+            this._wStroke(param1,th,W_LBL_D,param3,param4,param5,[0,0,8,0]);
+            this._wStroke(param1,th,W_LBL_D,param3,param4,param5,[4,0,4,12]);
+         }
+         else if(param2 == "A")
+         {
+            this._wStroke(param1,th,W_LBL_D,param3,param4,param5,[0,12,4,0,8,12]);
+            this._wStroke(param1,th,W_LBL_D,param3,param4,param5,[1.5,8,6.5,8]);
+         }
+         else if(param2 == "R")
+         {
+            this._wStroke(param1,th,W_LBL_D,param3,param4,param5,[0,12,0,0,6,0,8,2,8,5,6,7,0,7]);
+            this._wStroke(param1,th,W_LBL_D,param3,param4,param5,[5,7,8,12]);
+         }
+         else if(param2 == "W")
+         {
+            this._wStroke(param1,th,W_LBL_D,param3,param4,param5,[0,0,2,12,4,5,6,12,8,0]);
+         }
+         else if(param2 == "E")
+         {
+            this._wStroke(param1,th,W_LBL_D,param3,param4,param5,[8,0,0,0,0,12,8,12]);
+            this._wStroke(param1,th,W_LBL_D,param3,param4,param5,[0,6,7,6]);
+         }
+      }
+
+      private function _wLabel(param1:Graphics) : void
+      {
+         var word:String = "STARWARE";
+         var i:int = 0;
+         var x0:Number = 852;
+         var y0:Number = 957;
+         while(i < word.length)
+         {
+            this._wGlyph(param1,word.charAt(i),x0 + i * 19 + 1,y0 + 1,1.5);
+            i++;
+         }
+         i = 0;
+         while(i < word.length)
+         {
+            this._wGlyph(param1,word.charAt(i),x0 + i * 19,y0,1.5);
+            i++;
+         }
+         param1.lineStyle(2,W_LED_E,1);
+         param1.beginFill(W_LED,1);
+         param1.drawRoundRect(1030,956,52,18,18,18);
+         param1.endFill();
+         param1.lineStyle(0,0,0);
+      }
+
+      private function _wInit() : void
+      {
+         var g:Graphics = null;
+         this._wBack = new Sprite();
+         this._wFront = new Sprite();
+         this._wCover = new Sprite();
+         g = this._wBack.graphics;
+         g.beginFill(W_NAVY,1);
+         g.drawRect(0,0,1920,1080);
+         g.endFill();
+         g = this._wFront.graphics;
+         this._wPoly(g,W_BODY,1,[W_XL + W_CH,W_YT,W_XR - W_CH,W_YT,W_XR,W_YT + W_CH,W_XR,W_OY,W_XL,W_OY,W_XL,W_YT + W_CH]);
+         this._wPoly(g,W_BODY,1,[W_XL,W_OY + 832,W_XR,W_OY + 832,W_XR,W_YB - W_CH,W_XR - W_CH,W_YB,W_XL + W_CH,W_YB,W_XL,W_YB - W_CH]);
+         this._wPoly(g,W_BODY,1,[W_XL,W_YT + W_CH,W_XL + W_CH,W_YT,W_OX,W_YT,W_OX,W_YB,W_XL + W_CH,W_YB,W_XL,W_YB - W_CH]);
+         this._wPoly(g,W_BODY,1,[W_OX + 1480,W_YT,W_XR - W_CH,W_YT,W_XR,W_YT + W_CH,W_XR,W_YB - W_CH,W_XR - W_CH,W_YB,W_OX + 1480,W_YB]);
+         g.lineStyle(2,W_LIGHT,0.9);
+         g.moveTo(W_XL + W_CH,W_YT + 1);
+         g.lineTo(W_XR - W_CH,W_YT + 1);
+         g.moveTo(W_XL + 1,W_YT + W_CH);
+         g.lineTo(W_XL + 1,W_YB - W_CH);
+         g.lineStyle(2,W_EDGE,0.9);
+         g.moveTo(W_XL + W_CH,W_YB - 1);
+         g.lineTo(W_XR - W_CH,W_YB - 1);
+         g.moveTo(W_XR - 1,W_YT + W_CH);
+         g.lineTo(W_XR - 1,W_YB - W_CH);
+         g.lineStyle(0,0,0);
+         this._wPoly(g,W_NOTCH,1,[300,1008,330,972,612,972,642,1008]);
+         this._wPoly(g,W_NOTCH,1,[1278,1008,1308,972,1590,972,1620,1008]);
+         this._wRect(g,W_NOTCH,W_XL,158,30,291);
+         this._wRect(g,W_NOTCH,W_XR - 30,158,30,291);
+         this._wLabel(g);
+         this._wRound(g,W_BODY,W_OX,W_OY,1,1,16);
+         this._wRound(g,W_BODY,W_OX + 1480,W_OY,-1,1,16);
+         this._wRound(g,W_BODY,W_OX,W_OY + 832,1,-1,16);
+         this._wRound(g,W_BODY,W_OX + 1480,W_OY + 832,-1,-1,16);
+         this._wRing(g,1712164,W_OX + 16,W_OY + 16,-1,-1,16,18);
+         this._wRing(g,1712164,W_OX + 1464,W_OY + 16,1,-1,16,18);
+         this._wRing(g,1712164,W_OX + 16,W_OY + 816,-1,1,16,18);
+         this._wRing(g,1712164,W_OX + 1464,W_OY + 816,1,1,16,18);
+         this._wRing(g,W_RIM,W_OX + 16,W_OY + 16,-1,-1,18,21);
+         this._wRing(g,W_RIM,W_OX + 1464,W_OY + 16,1,-1,18,21);
+         this._wRing(g,W_RIM,W_OX + 16,W_OY + 816,-1,1,18,21);
+         this._wRing(g,W_RIM,W_OX + 1464,W_OY + 816,1,1,18,21);
+         this._wRect(g,1712164,W_OX + 16,W_OY - 2,1448,2);
+         this._wRect(g,1712164,W_OX + 16,W_OY + 832,1448,2);
+         this._wRect(g,1712164,W_OX - 2,W_OY + 16,2,800);
+         this._wRect(g,1712164,W_OX + 1480,W_OY + 16,2,800);
+         this._wRect(g,W_RIM,W_OX + 16,W_OY - 5,1448,3);
+         this._wRect(g,W_RIM,W_OX + 16,W_OY + 834,1448,3);
+         this._wRect(g,W_RIM,W_OX - 5,W_OY + 16,3,800);
+         this._wRect(g,W_RIM,W_OX + 1482,W_OY + 16,3,800);
+         this.addChildAt(this._wBack,0);
+         this.addChild(this._wCover);
+         this._wDrawCover(null);
+         this.addChild(this._wFront);
+         this._wApply();
+         addEventListener(Event.ENTER_FRAME,this._wFrame);
+      }
+
+      private function _wDrawCover(param1:BitmapData) : void
+      {
+         var g:Graphics = this._wCover.graphics;
+         var m:Matrix = null;
+         var i:int = 0;
+         var tri:Array = [[W_XL,W_YT,1,1],[W_XR,W_YT,-1,1],[W_XL,W_YB,1,-1],[W_XR,W_YB,-1,-1]];
+         var t:Array = null;
+         g.clear();
+         if(param1 != null)
+         {
+            m = new Matrix();
+            m.scale(1920 / param1.width,1080 / param1.height);
+            m.ty = -W_DY;
+         }
+         while(i < 5)
+         {
+            if(param1 != null)
+            {
+               g.beginBitmapFill(param1,m,false,true);
+            }
+            else
+            {
+               g.beginFill(W_NAVY,1);
+            }
+            if(i == 0)
+            {
+               g.drawRect(0,-W_DY,1920,W_YT + 4 + W_DY);
+               g.drawRect(0,W_YB - 4,1920,1080 - W_YB + 4 + W_DY);
+            }
+            else
+            {
+               t = tri[i - 1];
+               g.moveTo(t[0],t[1]);
+               g.lineTo(t[0] + t[2] * W_CH,t[1]);
+               g.lineTo(t[0],t[1] + t[3] * W_CH);
+               g.lineTo(t[0],t[1]);
+            }
+            g.endFill();
+            i++;
+         }
+         if(param1 != null)
+         {
+            g.beginBitmapFill(param1,m,false,true);
+         }
+         else
+         {
+            g.beginFill(W_NAVY,1);
+         }
+         g.drawRect(0,W_YT + 4,W_XL + 4,W_YB - W_YT - 8);
+         g.drawRect(W_XR - 4,W_YT + 4,1920 - W_XR + 4,W_YB - W_YT - 8);
+         g.endFill();
+      }
+
+      public function _wCloseStart() : void
+      {
+         this._wCloseN = 0;
+      }
+
+      private function _wCloseTick() : void
+      {
+         var k:Number = 0;
+         var i:int = 0;
+         if(this._wCloseN < 0)
+         {
+            return;
+         }
+         ++this._wCloseN;
+         if(this._wCloseN >= 14)
+         {
+            i = 0;
+            while(i < this.numChildren)
+            {
+               if(this.getChildAt(i) != this._wBack)
+               {
+                  this.getChildAt(i).visible = false;
+               }
+               i++;
+            }
+         }
+         k = Math.max(0,Math.min(1,(this._wCloseN - 12) / 8));
+         this._wBack.alpha = 1 - k;
+      }
+
+      private function _wFrame(param1:Event) : void
+      {
+         this._wApply();
+         this._wBgTick();
+         this._wCloseTick();
+      }
+
+      private function _wBgDone() : void
+      {
+         this._wBgState = 2;
+         this.alpha = 1;
+      }
+
+      private function _wBgTick() : void
+      {
+         var r:String = null;
+         if(this._wBgState >= 2)
+         {
+            return;
+         }
+         ++this._wBgN;
+         if(this._wBgState == 1)
+         {
+            if(this._wBgN > 120)
+            {
+               this._wBgDone();
+            }
+            return;
+         }
+         if(this.TerminalBridgeBg == null)
+         {
+            if(this._wBgN > 5)
+            {
+               this._wBgDone();
+            }
+            return;
+         }
+         r = String(this.TerminalBridgeBg());
+         if(r == "pending")
+         {
+            this.alpha = 0;
+            if(this._wBgN > 120)
+            {
+               this._wBgDone();
+            }
+            return;
+         }
+         if(r == "" || r == "null" || r == "undefined")
+         {
+            this._wBgDone();
+            return;
+         }
+         this._wBgState = 1;
+         this.alpha = 0;
+         this._wBgLoader = new Loader();
+         this._wBgLoader.contentLoaderInfo.addEventListener(Event.COMPLETE,this._wBgLoaded);
+         this._wBgLoader.contentLoaderInfo.addEventListener(IOErrorEvent.IO_ERROR,this._wBgFailed);
+         this._wBgLoader.load(new URLRequest("../textures/interface/" + r));
+      }
+
+      private function _wBgFailed(param1:Event) : void
+      {
+         this._wBgDone();
+      }
+
+      private function _wBgLoaded(param1:Event) : void
+      {
+         var ld:Loader = this._wBgLoader;
+         ld.width = 1920;
+         ld.height = 1080;
+         var bm:Bitmap = ld.content as Bitmap;
+         this._wBack.addChild(ld);
+         if(bm != null && bm.bitmapData != null)
+         {
+            this._wDrawCover(bm.bitmapData);
+         }
+         this._wBgDone();
+      }
+
+      private function _wApply() : void
+      {
+         var inv:Number = 1 / W_S;
+         this.scaleX = W_S;
+         this.scaleY = W_S;
+         this.x = W_CX;
+         this.y = W_CY + W_DY;
+         this._wBack.scaleX = inv;
+         this._wBack.scaleY = inv;
+         this._wBack.x = - W_CX * inv;
+         this._wBack.y = - (W_CY + W_DY) * inv;
+         this._wCover.scaleX = inv;
+         this._wCover.scaleY = inv;
+         this._wCover.x = - W_CX * inv;
+         this._wCover.y = - W_CY * inv;
+         this._wFront.scaleX = inv;
+         this._wFront.scaleY = inv;
+         this._wFront.x = - W_CX * inv;
+         this._wFront.y = - W_CY * inv;
+         this.setChildIndex(this._wBack,0);
+         this.setChildIndex(this._wCover,this.numChildren - 1);
+         this.setChildIndex(this._wFront,this.numChildren - 1);
+      }
+

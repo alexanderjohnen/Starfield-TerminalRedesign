@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kiosk Card Tab Concept</title>
+<style>
+:root{--bg:#a9aeac;--panel:rgba(225,236,233,.75);--ink:#2f4543;--row:#2f3837;--rowhi:#667a74;--lock:#0f1211;--line:#5c6e6a;--bar:#232a29}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 16px 48px;background:#1b1f1e;color:#cfd8d5;font:14px/1.4 system-ui,sans-serif}
+h2{font-weight:600;margin:0 auto 4px;max-width:960px}
+p.n{max-width:960px;margin:0 auto 12px;color:#9fb0ab}
+.ctl{max-width:960px;margin:0 auto 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ctl button{background:#2b3332;color:#cfd8d5;border:1px solid #435250;border-radius:6px;padding:8px 14px;font:inherit;cursor:pointer}
+.ctl button.on{background:#667a74;color:#fff;border-color:#8fa39d}
+.ctl label{margin-left:auto;color:#9fb0ab;display:flex;gap:6px;align-items:center}
+.wrap{width:960px;height:540px;margin:0 auto}
+.screen{position:relative;width:1920px;height:1080px;transform:scale(.5);transform-origin:0 0;background:var(--bg);
+ background-image:linear-gradient(rgba(0,0,0,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(0,0,0,.06) 1px,transparent 1px);background-size:28px 28px;overflow:hidden;border-radius:12px}
+.title{position:absolute;top:36px;left:0;right:0;text-align:center;font-size:56px;color:var(--ink)}
+.bar{position:absolute;left:0;right:0;bottom:0;height:90px;background:var(--bar)}
+.area{position:absolute;left:160px;top:190px;width:1650px;height:760px;display:flex;align-items:stretch}
+:root{--t:520ms cubic-bezier(.65,0,.25,1)}
+.card{position:relative;display:flex;background:var(--panel);border-radius:8px;overflow:hidden;height:100%;flex:none;transition:width var(--t),margin-left var(--t)}
+.list{flex:none;padding:14px;display:flex;flex-direction:column;gap:6px;overflow:hidden;position:relative;transition:width var(--t),padding var(--t)}
+.text{flex:1 1 0;min-width:0;position:relative;transition:opacity 300ms ease}
+.text .in{position:absolute;left:28px;top:24px;right:40px;color:var(--ink);font-size:26px;line-height:1.4;transition:opacity 260ms ease}
+.text h4{margin:0 0 14px;font-size:30px;font-weight:600}
+.text p{margin:0 0 16px}
+.row{flex:none;display:flex;align-items:center;background:var(--row);color:#e8efed;border-radius:4px;position:relative;white-space:nowrap;transition:height var(--t),font-size var(--t),background 200ms,margin-right var(--t)}
+.row .no{flex:none;width:44px;text-align:center;font-weight:600;opacity:.55;transition:opacity 200ms}
+.row .lb{flex:1;overflow:hidden;text-overflow:ellipsis;transition:opacity 220ms}
+.row.hi{background:var(--rowhi)}
+.row.lock{background:var(--lock)}
+.row .lk{flex:none;width:34px;fill:#e8efed;opacity:.9}
+.row .lk svg{width:20px;height:24px;display:block;margin:auto}
+/* state: list only - the card is just the list */
+[data-s=a] .card{width:1000px;margin-left:325px}
+[data-s=a] .list{width:1000px}
+[data-s=a] .row{height:96px;font-size:30px}
+[data-s=a] .text{opacity:0}
+[data-s=a] .text .in{opacity:0}
+/* state: list + text - same card grows, list zone narrows, divider appears */
+[data-s=b] .card{width:1650px;margin-left:0}
+[data-s=b] .list{width:560px}
+[data-s=b] .row{height:54px;font-size:22px}
+[data-s=b] .row.hi{margin-right:-14px;border-radius:4px 0 0 4px}
+/* state: text only - list zone becomes a rail inside the same card */
+[data-s=c] .card{width:1650px;margin-left:0}
+[data-s=c] .list{width:96px;padding:14px 10px}
+[data-s=c] .row{height:54px;font-size:22px}
+[data-s=c] .row .lb,[data-s=c] .row .lk{opacity:0;width:0;flex:0 0 0}
+[data-s=c] .row .no{width:100%;opacity:1}
+.rail-h{position:absolute;left:0;right:0;top:0;height:0;overflow:hidden}
+.hint{position:absolute;right:28px;bottom:14px;font-size:18px;color:var(--ink);opacity:.55}
+[data-s=a]{--lw:1000px}[data-s=b]{--lw:560px}[data-s=c]{--lw:96px}
+.hdr{position:absolute;left:var(--lw);top:14px;right:14px;height:54px;background:var(--rowhi);border-radius:0 4px 4px 0;color:#fff;display:flex;align-items:center;padding-left:28px;font-size:26px;font-weight:600;white-space:nowrap;overflow:hidden;transition:left var(--t),opacity 300ms}
+.spine{position:absolute;left:var(--lw);top:14px;width:14px;background:var(--rowhi);transition:left var(--t),height var(--t),opacity 300ms}
+[data-s=a] .hdr,[data-s=a] .spine{opacity:0}
+[data-s=c] .row.hi{margin-right:-14px;border-radius:4px 0 0 4px}
+.text .in{left:42px;top:90px}
+.row{cursor:pointer}
+.hdr{top:var(--hy,14px);transition:left var(--t),top var(--t),opacity 300ms}
+.text .in{top:var(--ty,90px);transition:top var(--t),opacity 260ms}
+.f{position:absolute;width:14px;height:14px;transition:left var(--t),top var(--t),opacity 300ms}
+.f1{left:calc(var(--lw) + 14px);top:68px;background:radial-gradient(circle at 100% 100%,transparent 13.5px,var(--rowhi) 14px)}
+.f2{left:calc(var(--lw) - 14px);top:var(--f2y,0px);background:radial-gradient(circle at 0 0,transparent 13.5px,var(--rowhi) 14px)}
+[data-m=m] .spine,[data-m=m] .f{opacity:0}
+[data-s=a] .f{opacity:0}
+.ctl .sep{width:1px;height:24px;background:#435250;margin:0 6px}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs><symbol id="lk" viewBox="0 0 22 26"><path d="M5 11V7a6 6 0 0 1 12 0v4h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V13a2 2 0 0 1 2-2zm3 0h6V7a3 3 0 0 0-6 0z"/></symbol></defs></svg>
+
+<h2>Concept &ndash; selection fused with title bar</h2>
+<p class="n">The selected button is now fully fused with the title bar. <b>A</b>: the title bar sits at exactly the height of the selected row, so button and bar are one continuous band across the card; the text starts below it. <b>B</b>: the bar stays on top and a smooth, rounded connector joins it to the selected row. Click rows to compare.</p>
+<div class="ctl">
+ <button data-go="a">1 &middot; List only</button>
+ <button data-go="b" class="on">2 &middot; List + text</button>
+ <button data-go="c">3 &middot; Text only (rail)</button>
+ <span class="sep"></span>
+ <button data-m="m" class="on">A &middot; Bar moves with selection</button>
+ <button data-m="f">B &middot; Bar fixed, joined shape</button>
+ <label><input type="checkbox" id="auto"> auto-play</label>
+</div>
+<div class="wrap"><div class="screen" id="scr" data-s="b" data-m="m">
+ <div class="title" id="ttl">Main Menu</div>
+ <div class="area">
+  <div class="card"><div class="list">
+   <div class="row hi"><span class="no">1</span><span class="lb">Console Information</span></div>
+   <div class="row"><span class="no">2</span><span class="lb">Bounty Hacking Interface</span></div>
+   <div class="row lock"><span class="no">3</span><span class="lb">Access Key Locator</span><span class="lk"><svg><use href="#lk"/></svg></span></div>
+   <div class="row"><span class="no">4</span><span class="lb">Contraband Smuggling Contracts</span></div>
+   <div class="row"><span class="no">5</span><span class="lb">Transit Map</span></div>
+   <div class="row"><span class="no">6</span><span class="lb">Security Notices</span></div>
+  </div>
+  <div class="text"><div class="in">
+   <p>Please choose from the selection below. Welcome to the city of New Atlantis, capital of the United Colonies, and for many, the Settled Systems as a whole.</p>
+   <p>You stand now in the most technologically advanced city the human race has ever conceived and constructed.</p>
+  </div><div class="spine" id="sp" style="height:54px"></div><div class="f f1" id="f1"></div><div class="f f2" id="f2"></div><div class="hdr">Lawbreaker Options Console</div></div>
+ </div>
+ <div class="bar"></div>
+</div></div>
+
+<script>
+const scr=document.getElementById('scr');
+const ttl=document.getElementById('ttl');
+const names={a:'Main Menu',b:'Main Menu',c:'Main Menu'};
+const btns=[...document.querySelectorAll('[data-go]')];
+function go(s){scr.dataset.s=s;ttl.textContent=names[s];btns.forEach(b=>b.classList.toggle('on',b.dataset.go===s))}
+const rows=[...document.querySelectorAll('.row')];const sp=document.getElementById('sp');
+let sel=0;
+function upd(){
+ const m=scr.dataset.m;
+ const hy=m==='m'?14+sel*60:14;
+ scr.style.setProperty('--hy',hy+'px');
+ scr.style.setProperty('--ty',(hy+54+22)+'px');
+ sp.style.height=(sel*60+54)+'px';
+ scr.style.setProperty('--f2y',(14+sel*60-14)+'px');
+ const none=(m==='f'&&sel===0);
+ document.getElementById('f1').style.visibility=none?'hidden':'visible';
+ document.getElementById('f2').style.visibility=none?'hidden':'visible';
+ sp.style.visibility=none?'hidden':'visible';
+}
+rows.forEach((r,i)=>r.onclick=()=>{rows.forEach(x=>x.classList.remove('hi'));r.classList.add('hi');sel=i;upd()});
+document.querySelectorAll('[data-m]').forEach(b=>{if(b.tagName==='BUTTON')b.onclick=()=>{scr.dataset.m=b.dataset.m;document.querySelectorAll('button[data-m]').forEach(x=>x.classList.toggle('on',x===b));upd()}});
+upd();
+btns.forEach(b=>b.onclick=()=>{auto.checked=false;go(b.dataset.go)});
+const auto=document.getElementById('auto');
+const order=['a','b','c','b'];let i=1;
+setInterval(()=>{if(auto.checked){i=(i+1)%order.length;go(order[i])}},2600);
+</script>
+</body></html>
