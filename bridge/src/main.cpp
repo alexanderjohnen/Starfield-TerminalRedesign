@@ -350,6 +350,134 @@ namespace
         return InstallHooks<SceneHistoryHook, Menu3DUpscalerHook>();
     }
 
+    // ---- Scaleform hardware scissor clipping for fitted menus (1.16.244) ---------------------------
+    // Setting DisplayObject.scrollRect on the SkillsMenu root activates Scaleform's stencil mask
+    // path (HAL DepthStencil_StencilTestLessEqual, HAL+0x1F0 = 5). Starfield's precompiled DX12
+    // Scaleform PSO manifest (#0xAB, 88 entries) omits masked twins for 23 of 52 unmasked PSOs
+    // (including Solid, TexTG-Instanced, TexUV, TexTGVertex, Blend_Add, Blend_Multiply), so drawing
+    // a full menu subtree under scrollRect hits a null PipelineDx12* in HAL::SetShader and AVs at
+    // Starfield.exe+29D1225.
+    // Scaleform::Render::Viewport::View_UseScissorRect (0x04) instead routes through HAL::updateViewport
+    // -> ID3D12GraphicsCommandList::RSSetViewports + RSSetScissorRects with DepthStencil_Disabled,
+    // clipping SkillsMenu's 3324 px InspectPopup backdrop and offscreen SkillTab panels without
+    // stencil masking or Stage.RESIZE. Because UI_AdvanceActiveMenus calls IMenu::UpdateViewport
+    // (ID 130641) every frame before Movie::Capture, we re-apply the scissor rect immediately after
+    // that call (ID 130455 + 0x275).
+    struct GFxViewport
+    {
+        std::int32_t  bufferWidth{ 0 };     // 00
+        std::int32_t  bufferHeight{ 0 };    // 04
+        std::int32_t  left{ 0 };            // 08
+        std::int32_t  top{ 0 };             // 0C
+        std::int32_t  width{ 1 };           // 10
+        std::int32_t  height{ 1 };          // 14
+        std::int32_t  scissorLeft{ 0 };     // 18
+        std::int32_t  scissorTop{ 0 };      // 1C
+        std::int32_t  scissorWidth{ 0 };    // 20
+        std::int32_t  scissorHeight{ 0 };   // 24
+        std::uint32_t flags{ 0 };           // 28 - bit 2 (0x04) = View_UseScissorRect
+        float         scale{ 1.0f };        // 2C
+        float         aspectRatio{ 1.0f };  // 30
+    };
+    static_assert(sizeof(GFxViewport) == 0x34);
+
+    constexpr std::uint32_t kViewUseScissorRect = 1u << 2;
+    constexpr std::size_t   kMovieSetViewportSlot = 12;  // MovieImpl vtable +0x60 (1.16.244)
+    constexpr std::size_t   kMovieGetViewportSlot = 13;  // MovieImpl vtable +0x68 (1.16.244)
+
+    std::atomic<RE::IMenu*> g_scissorMenu{ nullptr };
+    std::atomic_bool        g_scissorLogged{ false };
+    std::atomic_bool        g_scissorHookInstalled{ false };
+
+    void GetMovieViewport(const RE::Scaleform::GFx::Movie* movie, GFxViewport& out)
+    {
+        using Fn = void (*)(const RE::Scaleform::GFx::Movie*, GFxViewport*);
+        const auto* vtbl = *reinterpret_cast<void* const* const*>(movie);
+        reinterpret_cast<Fn>(vtbl[kMovieGetViewportSlot])(movie, &out);
+    }
+
+    void SetMovieViewport(RE::Scaleform::GFx::Movie* movie, const GFxViewport& viewport)
+    {
+        using Fn = void (*)(RE::Scaleform::GFx::Movie*, const GFxViewport&);
+        const auto* vtbl = *reinterpret_cast<void* const* const*>(movie);
+        reinterpret_cast<Fn>(vtbl[kMovieSetViewportSlot])(movie, viewport);
+    }
+
+    bool ApplyTerminalScissor(RE::IMenu* menu, bool logRect)
+    {
+        auto* movie = menu ? menu->uiMovie.get() : nullptr;
+        if (!movie) {
+            return false;
+        }
+        GFxViewport vp{};
+        GetMovieViewport(movie, vp);
+        if (vp.width <= 0 || vp.height <= 0) {
+            return false;
+        }
+        constexpr double kStageW = 1920.0;
+        constexpr double kStageH = 1080.0;
+        constexpr double kScreenLeft = 220.0;
+        constexpr double kScreenTop = 110.0;
+        constexpr double kScreenW = 1480.0;
+        constexpr double kScreenH = kStageH * (kScreenW / kStageW);  // 832.5
+
+        // SkillsMenu uses ScaleModeType::kShowAll centered in the viewport.
+        const double stageScale = std::min(static_cast<double>(vp.width) / kStageW, static_cast<double>(vp.height) / kStageH);
+        const double stageLeft = static_cast<double>(vp.left) + (static_cast<double>(vp.width) - kStageW * stageScale) * 0.5;
+        const double stageTop = static_cast<double>(vp.top) + (static_cast<double>(vp.height) - kStageH * stageScale) * 0.5;
+
+        const int vpRight = vp.left + vp.width;
+        const int vpBottom = vp.top + vp.height;
+        const int left = std::clamp(static_cast<int>(std::floor(stageLeft + kScreenLeft * stageScale)), vp.left, vpRight);
+        const int top = std::clamp(static_cast<int>(std::floor(stageTop + kScreenTop * stageScale)), vp.top, vpBottom);
+        const int right = std::clamp(static_cast<int>(std::ceil(stageLeft + (kScreenLeft + kScreenW) * stageScale)), left, vpRight);
+        const int bottom = std::clamp(static_cast<int>(std::ceil(stageTop + (kScreenTop + kScreenH) * stageScale)), top, vpBottom);
+        if (right <= left || bottom <= top) {
+            return false;
+        }
+
+        vp.scissorLeft = left;
+        vp.scissorTop = top;
+        vp.scissorWidth = right - left;
+        vp.scissorHeight = bottom - top;
+        vp.flags |= kViewUseScissorRect;
+        SetMovieViewport(movie, vp);
+        if (logRect) {
+            REX::INFO("terminal scissor applied to {}: {},{} {}x{} (viewport {},{} {}x{})",
+                menu->menuName.c_str(), vp.scissorLeft, vp.scissorTop, vp.scissorWidth, vp.scissorHeight,
+                vp.left, vp.top, vp.width, vp.height);
+        }
+        return true;
+    }
+
+    // Call to IMenu::UpdateViewport (ID 130641) inside UI_AdvanceActiveMenus (ID 130455 + 0x275).
+    struct MenuViewportScissorHook
+    {
+        using Fn = void(RE::IMenu*);
+
+        static void Modified(RE::IMenu* menu)
+        {
+            Original()(menu);
+            if (menu && menu == g_scissorMenu.load(std::memory_order_relaxed) && Is(menu->menuName, "SkillsMenu")) {
+                const bool logRect = !g_scissorLogged.exchange(true, std::memory_order_relaxed);
+                static_cast<void>(ApplyTerminalScissor(menu, logRect));
+            }
+        }
+
+        static REL::THook<Fn>& Original()
+        {
+            static REL::THook<Fn> hook{ REL::EHookStep::None, REL::ID(130455), 0x275, &Modified };
+            return hook;
+        }
+    };
+
+    [[nodiscard]] bool InstallMenuViewportScissorHook()
+    {
+        const bool ok = InstallHooks<MenuViewportScissorHook>();
+        g_scissorHookInstalled.store(ok, std::memory_order_relaxed);
+        return ok;
+    }
+
     std::atomic<std::int64_t> g_menuClosedMs{ -100000 };
 
     // Carrier on top: the UI hides every menu below the topmost 0x100 menu, but not the
@@ -639,6 +767,9 @@ namespace
                             SetGenesisVisible(true);
                             REX::INFO("container closed: terminal shown again");
                         }
+                    }
+                    if (!e.opening && n == "SkillsMenu") {
+                        g_scissorMenu.store(nullptr, std::memory_order_relaxed);
                     }
                     const bool sub = n == "InventoryMenu" || n == "SkillsMenu" || n == "PowersMenu" || n == "BSMissionMenu" || fitInTerminal ||
                                      (n == "BarterMenu" && BarterTerminalOn()) || containerTerm;
@@ -1648,12 +1779,15 @@ namespace
         const double shift = a_prompts && Is(menu->menuName, "AlmanacMenu") ? IniLive(L"iFitShiftX", 25) * k : 0.0;
         static_cast<void>(o.SetMember("x", RE::Scaleform::GFx::Value(220.0 / 1920.0 * sw + shift)));
         static_cast<void>(o.SetMember("y", RE::Scaleform::GFx::Value(110.0 / 1080.0 * sh)));
-        if (Is(menu->menuName, "SkillsMenu") && menu->uiMovie && menu->uiMovie->asMovieRoot) {
-            // its 3324 px wide backdrop would reach past the frame onto the live world
-            RE::Scaleform::GFx::Value       rect;
-            const RE::Scaleform::GFx::Value size[4] = { RE::Scaleform::GFx::Value(0.0), RE::Scaleform::GFx::Value(0.0), RE::Scaleform::GFx::Value(sw), RE::Scaleform::GFx::Value(sh) };
-            menu->uiMovie->asMovieRoot->CreateObject(&rect, "flash.geom.Rectangle", size, 4);
-            static_cast<void>(o.SetMember("scrollRect", rect));
+        if (Is(menu->menuName, "SkillsMenu")) {
+            // Clip the 3324 px InspectPopup backdrop and offscreen SkillTab panels via DX12
+            // hardware viewport scissor instead of AS3 scrollRect (which forces stencil masking
+            // and crashes on missing DepthStencil_StencilTestLessEqual PSOs at +0x29D1225).
+            g_scissorLogged.store(false, std::memory_order_relaxed);
+            g_scissorMenu.store(menu, std::memory_order_release);
+            if (!g_scissorHookInstalled.load(std::memory_order_relaxed)) {
+                REX::WARN("SkillsMenu fitted without viewport scissor hook; backdrop will not be clipped");
+            }
         }
         if (a_prompts) {
             // prompts + background are done in the heartbeat behind the menu advance (FitContentTick): this runs on the
@@ -1688,7 +1822,11 @@ namespace
             }
             if (dataOpen) {
                 FitIntoTerminal(menu, fitDb);
+            } else if (Is(menu->menuName, "SkillsMenu")) {
+                g_scissorMenu.store(nullptr, std::memory_order_relaxed);
             }
+        } else if (menu && Is(menu->menuName, "SkillsMenu")) {
+            g_scissorMenu.store(nullptr, std::memory_order_relaxed);
         }
         if (menu && Is(menu->menuName, "DataMenu") && g_quickSub.load() == 3 && menu->menuObj.IsObject()) {
             static_cast<void>(menu->menuObj.SetMember("visible", RE::Scaleform::GFx::Value(false)));
@@ -1921,6 +2059,11 @@ namespace
             messaging->RegisterListener([](SFSE::MessagingInterface::Message* msg) {
                 if (msg && msg->type == SFSE::MessagingInterface::kPostDataLoad) {
                     InitLiveWorld();
+                    if (InstallMenuViewportScissorHook()) {
+                        REX::INFO("terminal viewport scissor hook installed");
+                    } else {
+                        REX::WARN("terminal viewport scissor hook could not be installed");
+                    }
                     InstallDataMenuBelow();
                     if (IniLive(L"bDelayOpen", 1) != 0) {
                         static_cast<void>(InstallAddMessageHook());
@@ -1976,7 +2119,7 @@ extern "C" __declspec(dllexport) int TerminalBgCurrent(char* a_out, int a_cap)
 
 SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
 {
-    SFSE::Init(sfse, { .trampoline = true, .trampolineSize = 256 });  // 8 call hooks, 14 bytes each
+    SFSE::Init(sfse, { .trampoline = true, .trampolineSize = 256 });  // 9 call hooks, 14 bytes each
     if (sfse->RuntimeVersion() != SFSE::RUNTIME_SF_1_16_244) {
         REX::CRITICAL("Terminal Background Bridge: unsupported runtime {} (requires 1.16.244.0)", sfse->RuntimeVersion().string());
         return false;

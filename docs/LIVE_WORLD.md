@@ -27,12 +27,13 @@ etc.), the engine executes each scene sequentially in the same `RenderView` with
 viewport, causing Halton subpixel camera jitter to bleed through on Menu3D previews; menus without menu flag bit 29 also
 leave DLSS/FSR/XeSS enabled across multiple scenes.
 
-Two additional call hooks keep Menu3D previews temporally stable:
+Two additional call hooks keep Menu3D previews temporally stable, and one clips fitted menus with DX12 hardware scissor instead of Scaleform stencil masking (`DisplayObject.scrollRect` forces `DepthStencil_StencilTestLessEqual`, for which Starfield's precompiled Scaleform PSO manifest `#0xAB` omits 23 of 52 unmasked PSOs):
 
 | Call | Purpose |
 |---|---|
 | ID 144566 `+0xE8` | Give each secondary scene handle its own engine-constructed `HistoryTable` (`0x68` bytes, evicted after 120 idle frames) |
 | ID 54144 `+0x157` | Request the engine's menu upscaler fallback (`CAS` + `TemporalAA_idTech7`) whenever UI Menu3D scenes append onto a live world scene |
+| ID 130455 `+0x275` | Re-apply `Scaleform::Render::Viewport::View_UseScissorRect` (`0x04`) to fitted `SkillsMenu` right after `IMenu::UpdateViewport` (`ID 130641`) so its 3324 px `InspectPopup` backdrop and offscreen `SkillTab` panels clip via DX12 `RSSetScissorRects` with `DepthStencil_Disabled` |
 
 ## Rules for the SWFs
 - Paint nothing outside the tablet frame. The only exception is the darkening (`iLiveDimAlpha`): the addon asks for it
