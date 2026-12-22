@@ -97,6 +97,98 @@ namespace
     std::atomic<int>          g_quickSub{ 0 };  // quick key: 0 none, else index into kQuickNames
     std::atomic<std::int64_t> g_quickShipAtMs{ -100000 };  // ship quick key: no cover on the data menu's switch
 
+    // ---- live world: the game keeps rendering the 3D world behind the terminal ---------------------
+    // MainSubmitFrame skips the world while a modal menu is up, unless Main+0x44B is set (the engine uses
+    // that flag itself when a game starts and around loading screens). We set it for the duration of the
+    // call only, so the engine's own checks (cell loaded, renderer ready) stay in force. The world terminals
+    // and PowersMenu / AlmanacMenu are not modal: there the SWFs only have to leave the border open.
+    // All of this is written once by InitLiveWorld(), before the hook is installed.
+    std::atomic_bool         g_liveWorld{ true };
+    std::string              g_liveToken = "live";  // what the SWFs get instead of a picture name
+    std::vector<std::string> g_liveMenus;           // modal menus that may have the world behind them
+
+    [[nodiscard]] bool MayShowWorldBehind(std::string_view a_menu)
+    {
+        return std::ranges::contains(g_liveMenus, a_menu) && (a_menu != "ContainerMenu" || g_containerTerm.load());
+    }
+
+    // the test MainSubmitFrame itself uses to skip the world (1.16.244)
+    [[nodiscard]] bool HidesWorld(const RE::IMenu& a_menu)
+    {
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(&a_menu);
+        const bool  drawn = bytes[0xCD] != 0;    // both names are ours, CommonLibSF has none
+        const bool  visible = bytes[0xCE] != 0;
+        const bool  modal = (a_menu.flags & (1u << 8)) != 0;
+        return drawn && visible && modal;
+    }
+
+    // true if modal menus hide the world and all of them sit in the terminal
+    [[nodiscard]] bool ShouldForceWorld()
+    {
+        const auto* ui = RE::UI::GetSingleton();
+        if (!ui) {
+            return false;
+        }
+        bool hidden = false;
+        for (const auto& menu : ui->menuArray) {
+            if (!menu || !HidesWorld(*menu)) {
+                continue;
+            }
+            if (!MayShowWorldBehind(menu->menuName)) {
+                return false;
+            }
+            hidden = true;
+        }
+        return hidden;
+    }
+
+    // One call of MainSubmitFrame (ID 99417). Built when installed, not at load: the IDs are only valid for 1.16.244.
+    template <std::uint64_t Function, std::ptrdiff_t Offset>
+    struct SubmitFrameHook
+    {
+        static void Modified(RE::Main* a_main)
+        {
+            if (!a_main || !g_liveWorld.load() || !ShouldForceWorld()) {
+                Original()(a_main);
+                return;
+            }
+            auto&      forceWorld = reinterpret_cast<std::uint8_t*>(a_main)[0x44B];  // 3 bytes behind isGameMenuPaused
+            const auto previous = std::exchange(forceWorld, std::uint8_t{ 1 });
+            Original()(a_main);
+            forceWorld = previous;
+        }
+
+        static REL::THook<void(RE::Main*)>& Original()
+        {
+            static REL::THook<void(RE::Main*)> hook{ REL::EHookStep::None, REL::ID(Function), Offset, &Modified };
+            return hook;
+        }
+
+        [[nodiscard]] static bool Install() { return Original().Init() && Original().Enable(); }
+    };
+
+    [[nodiscard]] bool InstallSubmitFrameHooks()
+    {
+        return SubmitFrameHook<97717, 0x37>::Install() &&   // the frame's own job
+               SubmitFrameHook<99398, 0xC2>::Install() &&   // the main thread, if that job did not run
+               SubmitFrameHook<99406, 0x42A>::Install() &&  // extra frames while Main::Update waits
+               SubmitFrameHook<99406, 0xA11>::Install();
+    }
+
+    // What is around the terminal frame: "live" / "live:<1..100>" (darkened by that many percent), "pending" = a
+    // picture is being taken, "" = nothing, else the picture's file name under textures/interface
+    [[nodiscard]] std::string BgAnswer()
+    {
+        if (g_liveWorld.load()) {
+            return g_liveToken;
+        }
+        if (g_bgBusy.load()) {
+            return "pending";
+        }
+        std::lock_guard lock(g_bgMutex);
+        return g_bgName;
+    }
+
     // all UI hidden for the capture, like the console's ToggleMenus
     // (1.16.244, same addresses as the Skills Menu Bridge / Astral Grid
     // Bridge): UI at [base+0x5fd9b80], shown flag UI +0x53a,
@@ -161,7 +253,7 @@ namespace
     // main thread: the terminal movie was just created
     void StartCapture()
     {
-        if (IniLive(L"bTerminalBg", 1) == 0 || g_bgBusy.exchange(true)) {
+        if (g_liveWorld.load() || IniLive(L"bTerminalBg", 1) == 0 || g_bgBusy.exchange(true)) {
             return;
         }
         // the previous picture is gone right away: never show an old one (a failed capture shows
@@ -666,7 +758,8 @@ namespace
         // a black cover inside the movie until the addon has put the window layer in place (it removes it): the engine draws
         // its own background for some menus (BSMissionMenu: light grey) in the first frame, only something opaque in the movie
         // hides that (the carrier class used to add exactly this; alpha 0 on the root hid it too, video 17-43-37: one grey frame)
-        const bool world = IsWorldTerminal(a_menu->menuName);
+        // with the live world there is no such background, and black would flash over the world
+        const bool world = IsWorldTerminal(a_menu->menuName) || g_liveWorld.load();
         if (world) {
             static_cast<void>(a_menu->menuObj.SetMember("alpha", RE::Scaleform::GFx::Value(0.0)));
         }
@@ -798,6 +891,12 @@ namespace
         return pid == GetCurrentProcessId();
     }
 
+    // a menu may wait until the world picture is taken (not needed with the live world)
+    [[nodiscard]] bool CanHoldForPicture()
+    {
+        return !g_liveWorld.load() && IniLive(L"bDelayOpen", 1) != 0 && IniLive(L"bTerminalBg", 1) != 0 && GameForeground() && !g_bgBusy.load();
+    }
+
     // ---- delayed menu open (18.10.) ----------------------------------------------------------------
     // The game asks for a menu with UIMessageQueue::AddMessage(name, kShow) (1.16.244: ID 130659,
     // +0x25556a0; it only appends to the queue under a lock, so a message can be added later from
@@ -868,7 +967,7 @@ namespace
             // the map opened from the game: its missions menu sits in the terminal, but with the map open no picture of
             // the world can be taken any more (navy behind the terminal, 07.11.) - take it before the map, it stays while
             // the map is open (BgCleanupTick waits for all menus to close)
-            if (IniLive(L"bDelayOpen", 1) != 0 && IniLive(L"bTerminalBg", 1) != 0 && GameForeground() && !g_bgBusy.load()) {
+            if (CanHoldForPicture()) {
                 std::lock_guard lock(g_msgMutex);
                 g_pending.push_back({ a_queue, a_name, a_type });
                 g_pendingSinceMs.store(SteadyMs());
@@ -884,7 +983,7 @@ namespace
                 REX::INFO("ui message DataMenu show dropped: {} ms after it closed", SteadyMs() - g_dataMenuClosedMs.load());
                 return 0;
             }
-            if (IniLive(L"bDelayOpen", 1) != 0 && IniLive(L"bTerminalBg", 1) != 0 && GameForeground() && !g_bgBusy.load()) {
+            if (CanHoldForPicture()) {
                 std::lock_guard lock(g_msgMutex);
                 g_pending.push_back({ a_queue, a_name, a_type });
                 g_pendingSinceMs.store(SteadyMs());
@@ -896,7 +995,7 @@ namespace
         if (a_type == 0 && n == "DataSlateMenu" && !OtherMenuOpen()) {
             // a data slate read in the world: the same held open as the data menu's, so the slate gets its own
             // picture of the world (from the inventory it lies over the inventory's picture, no hold there)
-            if (IniLive(L"bDelayOpen", 1) != 0 && IniLive(L"bTerminalBg", 1) != 0 && GameForeground() && !g_bgBusy.load()) {
+            if (CanHoldForPicture()) {
                 std::lock_guard lock(g_msgMutex);
                 g_pending.push_back({ a_queue, a_name, a_type });
                 g_pendingSinceMs.store(SteadyMs());
@@ -979,7 +1078,7 @@ namespace
             const std::string_view n = c ? c : "";
             if (n == "BarterMenu") {
                 REX::INFO("ui message BarterMenu show (data {})", *a_data);
-                if (BarterTerminalOn() && IniLive(L"bDelayOpen", 1) != 0 && GameForeground() && !g_bgBusy.load() && !BarterMenuOpen()) {
+                if (BarterTerminalOn() && CanHoldForPicture() && !BarterMenuOpen()) {
                     if (const auto col = MenuScreenColors(n); !col.empty()) {
                         CoverScreen(col);
                     }
@@ -1384,12 +1483,8 @@ namespace
             }
             // terminalcover.swf (in HUDMessagesMenu and CursorMenu) draws the terminal: world picture
             // border, frame and an empty screen; give each copy the current picture to preload
-            std::string name;
-            {
-                std::lock_guard lock(g_bgMutex);
-                name = g_bgName;
-            }
-            if (!g_bgBusy.load()) {  // "" resets the cover to the plain frame colour
+            const auto name = BgAnswer();
+            if (name != "pending") {  // "" resets the cover to the plain frame colour
                 for (auto& h : g_coverHosts) {
                     if (h.prepared != name) {
                         RE::Scaleform::GFx::Value arg(name.c_str());
@@ -1438,21 +1533,13 @@ namespace
         }
     }
 
-    // TerminalBridgeBg() -> String: "" = none, "pending" = being taken,
-    // else the file name under textures/interface
+    // TerminalBridgeBg() -> String: see BgAnswer
     class BgHandler final : public RE::Scaleform::GFx::FunctionHandler
     {
     public:
         void Call(const Params& p) override
         {
-            std::string r;
-            if (g_bgBusy.load()) {
-                r = "pending";
-            } else {
-                std::lock_guard lock(g_bgMutex);
-                r = g_bgName;
-            }
-            ReturnString(p, r);
+            ReturnString(p, BgAnswer());
         }
     };
 
@@ -1843,6 +1930,13 @@ namespace
         const double shift = a_prompts && Is(menu->menuName, "AlmanacMenu") ? IniLive(L"iFitShiftX", 25) * k : 0.0;
         static_cast<void>(o.SetMember("x", RE::Scaleform::GFx::Value(220.0 / 1920.0 * sw + shift)));
         static_cast<void>(o.SetMember("y", RE::Scaleform::GFx::Value(110.0 / 1080.0 * sh)));
+        if (g_liveWorld.load() && Is(menu->menuName, "SkillsMenu") && menu->uiMovie && menu->uiMovie->asMovieRoot) {
+            // its 3324 px wide backdrop would reach past the frame onto the live world
+            RE::Scaleform::GFx::Value       rect;
+            const RE::Scaleform::GFx::Value size[4] = { RE::Scaleform::GFx::Value(0.0), RE::Scaleform::GFx::Value(0.0), RE::Scaleform::GFx::Value(sw), RE::Scaleform::GFx::Value(sh) };
+            menu->uiMovie->asMovieRoot->CreateObject(&rect, "flash.geom.Rectangle", size, 4);
+            static_cast<void>(o.SetMember("scrollRect", rect));
+        }
         if (a_prompts) {
             // prompts + background are done in the heartbeat behind the menu advance (FitContentTick): this runs on the
             // loader thread, and touching the movie there while its script machine runs crashed the game
@@ -2072,6 +2166,43 @@ namespace
         return true;
     }
 
+    void InitLiveWorld()
+    {
+        if (IniLive(L"bLiveWorldRender", 1) == 0) {
+            g_liveWorld.store(false);
+            REX::INFO("live world: off, using world pictures");
+            return;
+        }
+        if (const int dim = std::clamp(IniLive(L"iLiveDimAlpha", 0), 0, 100); dim > 0) {
+            g_liveToken = std::format("live:{}", dim);
+        }
+
+        // only menus that sit in the terminal: a full screen menu would show the world around its edges
+        const bool dataMenus = IsAddonMenu(RE::BSFixedString("DataMenu"));
+        const bool barter = BarterTerminalOn();
+        const auto ini = (GameDir() / L"Data" / L"SFSE" / L"Plugins" / L"TerminalBgBridge.ini").string();
+        char       buf[1024]{};
+        GetPrivateProfileStringA("Live", "sLiveWorldMenus", "DataMenu;BSMissionMenu;InventoryMenu;SkillsMenu;StatusMenu;BarterMenu;ContainerMenu;DataSlateMenu",
+            buf, sizeof(buf), ini.c_str());
+        std::stringstream ss(buf);
+        std::string       item;
+        while (std::getline(ss, item, ';')) {
+            item = Trim(item);
+            const bool dataMenu = item == "DataMenu" || item == "BSMissionMenu" || item == "InventoryMenu" || item == "SkillsMenu" || item == "StatusMenu";
+            if (item.empty() || (dataMenu && !dataMenus) || (item == "BarterMenu" && !barter)) {
+                continue;
+            }
+            g_liveMenus.push_back(item);
+        }
+
+        if (!InstallSubmitFrameHooks()) {
+            g_liveWorld.store(false);
+            REX::ERROR("live world: could not hook the MainSubmitFrame calls, using world pictures");
+            return;
+        }
+        REX::INFO("live world: on ({}, {} modal menus)", g_liveToken, g_liveMenus.size());
+    }
+
     void Start()
     {
         const auto* menus = SFSE::GetMenuInterface();
@@ -2083,6 +2214,7 @@ namespace
             messaging->RegisterListener([](SFSE::MessagingInterface::Message* msg) {
                 if (msg && msg->type == SFSE::MessagingInterface::kPostDataLoad) {
                     LoadNewestBg();
+                    InitLiveWorld();
                     InstallDataMenuBelow();
                     if (IniLive(L"bDelayOpen", 1) != 0) {
                         static_cast<void>(InstallAddMessageHook());
@@ -2147,7 +2279,7 @@ extern "C" __declspec(dllexport) int TerminalBgCurrent(char* a_out, int a_cap)
 
 SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
 {
-    SFSE::Init(sfse, { .trampoline = true, .trampolineSize = 64 });
+    SFSE::Init(sfse, { .trampoline = true, .trampolineSize = 128 });  // 6 call hooks, 14 bytes each
     if (sfse->RuntimeVersion() != SFSE::RUNTIME_SF_1_16_244) {
         REX::CRITICAL("Terminal Background Bridge: unsupported runtime {} (requires 1.16.244.0)", sfse->RuntimeVersion().string());
         return false;
