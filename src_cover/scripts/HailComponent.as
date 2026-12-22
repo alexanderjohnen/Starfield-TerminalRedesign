@@ -105,6 +105,11 @@ package
 
       private var _tcLoader:Loader = null;
 
+      // the live world is around the tablet, darkened by _tcLiveDim (0..1)
+      private var _tcLive:Boolean = false;
+
+      private var _tcLiveDim:Number = 0;
+
       public function HailComponent()
       {
          var i:int = 0;
@@ -146,6 +151,20 @@ package
          }
          if(param1 == this._tcName)
          {
+            return;
+         }
+         if(param1.indexOf("live") == 0)
+         {
+            // "live" or "live:<percent>": no picture to wait for, and it stays that way until the game ends
+            this._tcName = param1;
+            this._tcLive = true;
+            this._tcLiveDim = param1 == "live" ? 0 : Number(param1.substr(5)) / 100;
+            this._tcReady = true;
+            this._tcDrawCover(null);
+            if(this._tcWant)
+            {
+               this.TerminalCoverShow(true);
+            }
             return;
          }
          if(param1 == "")
@@ -466,6 +485,16 @@ package
          var t:Array = null;
          g.clear();
          this._tcBmp = param1;
+         if(this._tcLive)
+         {
+            if(this._tcLiveDim > 0)
+            {
+               // in two halves that do not overlap: translucent areas would add up
+               this._wPoly(g,0,this._tcLiveDim,[0,- W_DY,1920,- W_DY,1920,540,W_XR,540,W_XR,W_YT + W_CH,W_XR - W_CH,W_YT,W_XL + W_CH,W_YT,W_XL,W_YT + W_CH,W_XL,540,0,540]);
+               this._wPoly(g,0,this._tcLiveDim,[0,1080 + W_DY,1920,1080 + W_DY,1920,540,W_XR,540,W_XR,W_YB - W_CH,W_XR - W_CH,W_YB,W_XL + W_CH,W_YB,W_XL,W_YB - W_CH,W_XL,540,0,540]);
+            }
+            return;
+         }
          if(param1 != null)
          {
             m = new Matrix();

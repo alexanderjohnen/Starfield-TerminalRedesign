@@ -121,6 +121,13 @@ package
       private var _wBgLoader:Loader = null;
       private var _wBgName:String = "";
 
+      // the live world is around the tablet (nothing may be painted there), darkened by _wLiveDim (0..1)
+      private var _wLive:Boolean = false;
+
+      private var _wLiveDim:Number = 0;
+
+      private var _wSplashClipped:Boolean = false;
+
       private var _wFront:Sprite = null;
 
       private function _wRect(param1:Graphics, param2:uint, param3:Number, param4:Number, param5:Number, param6:Number) : void
@@ -248,11 +255,24 @@ package
       private function _wInit() : void
       {
          var g:Graphics = null;
+         var bg:String = "";
          this._wBack = new Sprite();
          this._wFront = new Sprite();
          this._wCover = new Sprite();
+         if(this._br.TerminalBridgeBg != null)
+         {
+            // "live" or "live:<percent>"
+            bg = String(this._br.TerminalBridgeBg());
+            this._wLive = bg.indexOf("live") == 0;
+            this._wLiveDim = bg.indexOf("live:") == 0 ? Number(bg.substr(5)) / 100 : 0;
+         }
          g = this._wBack.graphics;
-         if(this._wWorld)
+         if(this._wLive && this._wWorld)
+         {
+            // only the screen of the tablet
+            this._wRect(g,W_NAVY,W_OX - 4,W_OY + W_DY - 4,1488,840);
+         }
+         else if(this._wWorld)
          {
             // Welt-Terminal: Navy hinter dem Inhalt, das Weltbild kommt darueber (_wBgLoaded)
             g.beginFill(W_NAVY,1);
@@ -325,6 +345,16 @@ package
          var wx0:Number = this._wWx0();
          var wx1:Number = this._wWx1();
          g.clear();
+         if(this._wLive)
+         {
+            if(this._wLiveDim > 0)
+            {
+               // everything outside the tablet in two halves that do not overlap: translucent areas would add up
+               this._wPoly(g,0,this._wLiveDim,[wx0,y0,wx1,y0,wx1,540,W_XR,540,W_XR,W_YT + W_CH,W_XR - W_CH,W_YT,W_XL + W_CH,W_YT,W_XL,W_YT + W_CH,W_XL,540,wx0,540]);
+               this._wPoly(g,0,this._wLiveDim,[wx0,y1,wx1,y1,wx1,540,W_XR,540,W_XR,W_YB - W_CH,W_XR - W_CH,W_YB,W_XL + W_CH,W_YB,W_XL,W_YB - W_CH,W_XL,540,wx0,540]);
+            }
+            return;
+         }
          if(param1 != null)
          {
             m = new Matrix();
@@ -363,6 +393,11 @@ package
             return;
          }
          ++this._wCloseN;
+         if(this._wLive)
+         {
+            this._h.alpha = 1 - Math.max(0,Math.min(1,(this._wCloseN - 8) / 10));
+            return;
+         }
          if(this._wCloseN >= 14)
          {
             i = 0;
@@ -809,8 +844,18 @@ package
          this._wLg("hole " + (key == "" ? "off" : key));
          g = this._wBack.graphics;
          g.clear();
-         var wx0:Number = this._wWx0();
-         var wx1:Number = this._wWx1();
+         // the area behind the content: the whole width, or only the screen of the tablet with the live world
+         var wx0:Number = this._wLive ? W_OX - 4 : this._wWx0();
+         var wx1:Number = this._wLive ? W_OX + 1484 : this._wWx1();
+         var wy0:Number = this._wLive ? W_OY + W_DY - 4 : 0;
+         var wy1:Number = this._wLive ? W_OY + W_DY + 836 : 1080;
+         if(this._wLive)
+         {
+            l = Math.max(wx0,Math.min(wx1,l));
+            t = Math.max(wy0,Math.min(wy1,t));
+            w = Math.max(wx0,Math.min(wx1,w));
+            b = Math.max(wy0,Math.min(wy1,b));
+         }
          if(this._wBackBmp != null)
          {
             m = new Matrix();
@@ -819,11 +864,11 @@ package
          }
          if(key == "")
          {
-            this._wBackRect(g,m,wx0,0,wx1 - wx0,1080);
+            this._wBackRect(g,m,wx0,wy0,wx1 - wx0,wy1 - wy0);
             return;
          }
-         this._wBackRect(g,m,wx0,0,wx1 - wx0,t);
-         this._wBackRect(g,m,wx0,b,wx1 - wx0,1080 - b);
+         this._wBackRect(g,m,wx0,wy0,wx1 - wx0,t - wy0);
+         this._wBackRect(g,m,wx0,b,wx1 - wx0,wy1 - b);
          this._wBackRect(g,m,wx0,t,l - wx0,b - t);
          this._wBackRect(g,m,w,t,wx1 - w,b - t);
       }
@@ -1033,7 +1078,7 @@ package
             }
             return;
          }
-         if(r == "" || r == "null" || r == "undefined")
+         if(this._wLive || r == "" || r == "null" || r == "undefined")
          {
             this._wBgDone();
             return;
@@ -1083,6 +1128,115 @@ package
          this._wBgDone();
       }
 
+      // Live world: the vanilla menus have artwork larger than the screen of the tablet. A picture covers it, the live
+      // world does not, so it is cut or shrunk here.
+      private function _wClipLive() : void
+      {
+         var host:String = getQualifiedClassName(this._h);
+         var c:DisplayObject = null;
+         var i:int = 0;
+         if(host.indexOf("DataMenu") >= 0)
+         {
+            c = this._wPart(this._h,"Animated3DReveal_mc");
+            if(c != null && (c.x < -50 || c.scaleX > 1.05))
+            {
+               c.x = 0;
+               c.scaleX = 1;
+            }
+            return;
+         }
+         if(this._wGenesis)
+         {
+            // its sweep reaches far above and below the screen
+            c = this._wPart(this._h,"SplashScreen_mc");
+            if(c != null && !this._wSplashClipped)
+            {
+               this._wSplashClipped = true;
+               c.scrollRect = new Rectangle(- c.x,- c.y,1920,1080);
+               c.x = 0;
+               c.y = 0;
+            }
+            return;
+         }
+         if(this._wResearch)
+         {
+            this._wClipBlur("ProjectComplete_mc");
+            this._wClipBlur("SuddenEvent_mc");
+            this._wClipBlur("VolumeSelection_mc");
+         }
+         while(i < this._h.numChildren)
+         {
+            c = this._h.getChildAt(i);
+            i++;
+            if(c == this._wBack || c == this._wCover || c == this._wFront || c == this || c == this._wBlack || c == this._wFadeTop)
+            {
+               continue;
+            }
+            if(this._wResearch && c.x < -150)
+            {
+               c.visible = false;
+            }
+            else if(this._wBoard)
+            {
+               this._wClipBar(c);
+            }
+            else if(host.indexOf("PowersMenu") >= 0)
+            {
+               this._wShrink(c);
+            }
+         }
+      }
+
+      private function _wPart(param1:Object, param2:String) : DisplayObject
+      {
+         try
+         {
+            return param1[param2] as DisplayObject;
+         }
+         catch(e:Error)
+         {
+         }
+         return null;
+      }
+
+      // the blurred backdrop of a research popup
+      private function _wClipBlur(param1:String) : void
+      {
+         var pop:DisplayObject = this._wPart(this._h,param1);
+         var blur:DisplayObject = this._wPart(pop,"Blur_mc");
+         if(blur != null && blur.scaleX > 1.02)
+         {
+            blur.scaleX = 1;
+            blur.x = - pop.x;
+         }
+      }
+
+      // the thin bars of the mission board run past both sides
+      private function _wClipBar(param1:DisplayObject) : void
+      {
+         var b:Rectangle = param1.getBounds(this._h);
+         var l:Number = Math.max(0,b.left);
+         var r:Number = Math.min(1920,b.right);
+         if(b.height > 0 && b.height < 80 && (b.left < -70 || b.right > 1990) && r > l)
+         {
+            param1.scaleX *= (r - l) / b.width;
+            param1.x += l - param1.getBounds(this._h).left;
+         }
+      }
+
+      private function _wShrink(param1:DisplayObject) : void
+      {
+         var b:Rectangle = param1.getBounds(this._h);
+         if(b.width > 2100 || b.height > 1250)
+         {
+            param1.scaleX *= 1920 / b.width;
+            param1.scaleY *= 1080 / b.height;
+            b = param1.getBounds(this._h);
+            param1.x -= b.left;
+            param1.y -= b.top;
+         }
+      }
+
       private function _wApply() : void
       {
          var inv:Number = 1 / W_S;
@@ -1104,6 +1258,10 @@ package
          this._wFront.scaleY = inv;
          this._wFront.x = - cx * inv;
          this._wFront.y = - cy * inv;
+         if(this._wLive)
+         {
+            this._wClipLive();
+         }
          _h.setChildIndex(this._wBack,0);
          _h.setChildIndex(this._wCover,_h.numChildren - 1);
          _h.setChildIndex(this._wFront,_h.numChildren - 1);
