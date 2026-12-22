@@ -319,14 +319,18 @@ namespace
     // report the menu upscaler-disable flag (matching vanilla DataMenu/InventoryMenu bit 29) so
     // DLSS/FSR2/FSR3/XeSS falls back to CAS + TemporalAA_idTech7 instead of skipping DLSS with
     // unresolved jitter or thrashing one shared upscaler context across scenes.
+    // On 1.16.244 CollectMenu3DScenes spills a local (&menu->unkA8) into the 5th stack argument
+    // slot ([entry_rsp + 0x28]); reserve that slot in the hook signature so the spill does not
+    // overwrite our saved r14 and corrupt Main_SubmitView's r14 == 0 invariant (which otherwise
+    // writes non-zero garbage into UI::menusToAdvance._size at UI+0x440).
     struct Menu3DUpscalerHook
     {
-        using Fn = bool(void*, std::uint32_t*, void*, float*);
+        using Fn = bool(void*, std::uint32_t*, void*, float*, std::uint64_t);
 
-        static bool Modified(void* uiManager, std::uint32_t* sceneList, void* unk3, float* outScale)
+        static bool Modified(void* uiManager, std::uint32_t* sceneList, void* unk3, float* outScale, std::uint64_t)
         {
             const std::uint32_t beforeCount = sceneList ? *sceneList : 0;
-            const bool          disableUpscaler = Original()(uiManager, sceneList, unk3, outScale);
+            const bool          disableUpscaler = Original()(uiManager, sceneList, unk3, outScale, 0);
             const std::uint32_t afterCount = sceneList ? *sceneList : 0;
             if (beforeCount >= 1 && afterCount > beforeCount) {
                 return true;
