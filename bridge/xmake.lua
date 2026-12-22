@@ -17,7 +17,7 @@ target("TerminalBgBridge", function()
     add_rules("commonlibsf.plugin", {
         name = "Terminal Background Bridge",
         author = "LX6R",
-        description = "SFSE companion for the Terminal Redesign: still world picture behind the terminal frame",
+        description = "SFSE companion for the Terminal Redesign: terminal look for the vanilla menus, with the live world behind them",
         options = {
             address_library = true,
             layout_dependent = true
@@ -28,5 +28,5 @@ target("TerminalBgBridge", function()
     add_headerfiles("src/**.h")
     add_includedirs("src")
     set_pcxxheader("src/pch.h")
-    add_syslinks("user32", "d3d11", "dxgi", "psapi")
+    add_syslinks("user32", "psapi")
 end)

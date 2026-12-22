@@ -1,15 +1,8 @@
 // Terminal Background Bridge - SFSE companion for the Terminal Redesign.
 //
-// The terminal menu (GenesisTerminalMenu) has no world behind it. When the
-// movie is created the UI is hidden for a moment, the screen is saved as a
-// small DDS (livebg.cpp, same capture as the Skills Menu Bridge) and the
-// UI comes back. The menu SWF asks TerminalBridgeBg() every frame:
-//   ""        no picture (feature off, capture failed) - show the menu as is
-//   "pending" the capture is running - keep the menu invisible
-//   else      file name under Data\textures\interface, to be laid blurred
-//             behind the terminal frame
+// Puts the terminal look into the vanilla menus (terminaladdon.swf, terminalcover.swf) and keeps the
+// game rendering the 3D world behind them ("live world" below).
 
-#include "livebg.h"
 #include <psapi.h>
 
 namespace
@@ -37,75 +30,25 @@ namespace
         return c && s == c;
     }
 
-    // the game's own window: foreground if it is ours, else the largest
-    // visible top-level window of this process
-    [[nodiscard]] HWND FindGameWindow()
-    {
-        const HWND fg = GetForegroundWindow();
-        DWORD      pid = 0;
-        if (fg) {
-            GetWindowThreadProcessId(fg, &pid);
-            if (pid == GetCurrentProcessId()) {
-                return fg;
-            }
-        }
-        struct Ctx
-        {
-            HWND best = nullptr;
-            long area = 0;
-        } ctx;
-        EnumWindows(
-            [](HWND h, LPARAM l) -> BOOL {
-                auto*  c = reinterpret_cast<Ctx*>(l);
-                DWORD  p = 0;
-                GetWindowThreadProcessId(h, &p);
-                if (p != GetCurrentProcessId() || !IsWindowVisible(h)) {
-                    return TRUE;
-                }
-                RECT r{};
-                GetClientRect(h, &r);
-                const long a = (r.right - r.left) * (r.bottom - r.top);
-                if (a > c->area) {
-                    c->area = a;
-                    c->best = h;
-                }
-                return TRUE;
-            },
-            reinterpret_cast<LPARAM>(&ctx));
-        return ctx.best;
-    }
-
-    std::mutex       g_bgMutex;
-    std::string      g_bgName;  // under Data\textures\interface
-    std::atomic_bool g_bgBusy{ false };
-    std::atomic_bool g_hudBack{ false };
-    // a trader menu show (with data) is held for the world picture, the UI stays hidden until it opens
-    std::atomic_bool g_barterSession{ false };
     // a container menu (a mod's, opened by a terminal option) runs in the terminal screen: the terminal is hidden meanwhile
     std::atomic_bool g_containerTerm{ false };
     // when a sub menu (inventory, skills ...) opened: the same quick key closes it only after iCloseBlockMs
     std::atomic<std::int64_t> g_subOpenMs{ -100000 };
-    std::atomic<std::int64_t> g_barterSinceMs{ 0 };
-    std::atomic_bool g_captureRequest{ false };  // hook/menu event -> Heartbeat: take the picture now
-    std::atomic<std::int64_t> g_capDoneMs{ -100000 };  // steady ms when the last capture finished
-    std::atomic<std::int64_t> g_hudBackSinceMs{ 0 };  // when the Heartbeat first saw g_hudBack
     std::atomic<std::int64_t> g_dataMenuClosedMs{ -100000 };
     std::atomic_bool          g_quickSession{ false };  // see QuickKeyTick
     std::atomic_bool          g_tabDownAtClose{ false };  // Tab was down when the last menu closed
     std::atomic_bool          g_mapOverFrame{ false };  // the map was opened over a scaled menu (database): cover off meanwhile
     std::atomic_bool          g_frameSession{ false };  // a vanilla menu sits in the terminal screen (scaled by us)
     std::atomic<int>          g_quickSub{ 0 };  // quick key: 0 none, else index into kQuickNames
-    std::atomic<std::int64_t> g_quickShipAtMs{ -100000 };  // ship quick key: no cover on the data menu's switch
 
     // ---- live world: the game keeps rendering the 3D world behind the terminal ---------------------
     // MainSubmitFrame skips the world while a modal menu is up, unless Main+0x44B is set (the engine uses
     // that flag itself when a game starts and around loading screens). We set it for the duration of the
     // call only, so the engine's own checks (cell loaded, renderer ready) stay in force. The world terminals
     // and PowersMenu / AlmanacMenu are not modal: there the SWFs only have to leave the border open.
-    // All of this is written once by InitLiveWorld(), before the hook is installed.
-    std::atomic_bool         g_liveWorld{ true };
-    std::string              g_liveToken = "live";  // what the SWFs get instead of a picture name
-    std::vector<std::string> g_liveMenus;           // modal menus that may have the world behind them
+    // Both values are written once by InitLiveWorld(), before the hooks are installed.
+    int                      g_liveDim = 0;  // darkens the world around the terminal by this many percent
+    std::vector<std::string> g_liveMenus;    // modal menus that may have the world behind them
 
     [[nodiscard]] bool MayShowWorldBehind(std::string_view a_menu)
     {
@@ -148,7 +91,7 @@ namespace
     {
         static void Modified(RE::Main* a_main)
         {
-            if (!a_main || !g_liveWorld.load() || !ShouldForceWorld()) {
+            if (!a_main || !ShouldForceWorld()) {
                 Original()(a_main);
                 return;
             }
@@ -163,145 +106,24 @@ namespace
             static REL::THook<void(RE::Main*)> hook{ REL::EHookStep::None, REL::ID(Function), Offset, &Modified };
             return hook;
         }
-
-        [[nodiscard]] static bool Install() { return Original().Init() && Original().Enable(); }
     };
+
+    // all or nothing: Init only prepares a hook (and fails if its call site is not a call), Enable writes it
+    template <class... Hooks>
+    [[nodiscard]] bool InstallHooks()
+    {
+        return (Hooks::Original().Init() && ...) && (Hooks::Original().Enable() && ...);
+    }
 
     [[nodiscard]] bool InstallSubmitFrameHooks()
     {
-        return SubmitFrameHook<97717, 0x37>::Install() &&   // the frame's own job
-               SubmitFrameHook<99398, 0xC2>::Install() &&   // the main thread, if that job did not run
-               SubmitFrameHook<99406, 0x42A>::Install() &&  // extra frames while Main::Update waits
-               SubmitFrameHook<99406, 0xA11>::Install();
+        return InstallHooks<
+            SubmitFrameHook<97717, 0x37>,     // the frame's own job
+            SubmitFrameHook<99398, 0xC2>,     // the main thread, if that job did not run
+            SubmitFrameHook<99406, 0x42A>,    // extra frames while Main::Update waits
+            SubmitFrameHook<99406, 0xA11>>();
     }
 
-    // What is around the terminal frame: "live" / "live:<1..100>" (darkened by that many percent), "pending" = a
-    // picture is being taken, "" = nothing, else the picture's file name under textures/interface
-    [[nodiscard]] std::string BgAnswer()
-    {
-        if (g_liveWorld.load()) {
-            return g_liveToken;
-        }
-        if (g_bgBusy.load()) {
-            return "pending";
-        }
-        std::lock_guard lock(g_bgMutex);
-        return g_bgName;
-    }
-
-    // all UI hidden for the capture, like the console's ToggleMenus
-    // (1.16.244, same addresses as the Skills Menu Bridge / Astral Grid
-    // Bridge): UI at [base+0x5fd9b80], shown flag UI +0x53a,
-    // +0x253f810(ui, show) for the menus, +0x2551240([base+0x61e2708], show)
-    // for the 3D scenes
-    bool g_hudHidByUs = false;
-
-    void Hud(bool visible)
-    {
-        const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-        auto**     uiSlot = reinterpret_cast<char**>(base + 0x5fd9b80);
-        if (!Readable(uiSlot, 8)) {
-            return;
-        }
-        auto* ui = *uiSlot;
-        auto* scenes = *reinterpret_cast<void**>(base + 0x61e2708);
-        if (!ui || !Readable(ui + 0x53a, 1)) {
-            return;
-        }
-        const bool shown = *(ui + 0x53a) != 0;
-        if (visible == shown || (visible && !g_hudHidByUs)) {
-            return;  // never show what the player hid himself
-        }
-        using show_t = void (*)(void*, bool);
-        reinterpret_cast<show_t>(base + 0x253f810)(ui, visible);
-        if (scenes) {
-            reinterpret_cast<show_t>(base + 0x2551240)(scenes, *(ui + 0x53a) != 0);
-        }
-        g_hudHidByUs = !visible;
-    }
-
-    // A picture is only ever shown in the menu session it was taken for: a world picture from
-    // somewhere else breaks the illusion more than none. Every picture gets a name of its own
-    // (the engine keeps loaded images by file name, a reused name could bring back an old
-    // picture), it is deleted once the player is back in the game, and leftovers of an earlier
-    // session are deleted at the start.
-    void DeleteBgFile(const std::string& a_name)
-    {
-        std::error_code ec;
-        std::filesystem::remove(GameDir() / "Data" / "textures" / "interface" / a_name, ec);
-        REX::INFO("terminal bg {} deleted{}", a_name, ec ? " (failed: " + ec.message() + ")" : "");
-    }
-
-    void LoadNewestBg()  // start of the game: no picture yet, clear out old ones
-    {
-        std::error_code ec;
-        const auto      dir = GameDir() / "Data" / "textures" / "interface";
-        std::filesystem::create_directories(dir, ec);  // manual installs may not have it
-        ec.clear();
-        int             n = 0;
-        for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
-            const auto name = e.path().filename().string();
-            if (name.rfind("TerminalBg", 0) == 0 && e.path().extension() == ".dds") {
-                std::error_code rec;
-                std::filesystem::remove(e.path(), rec);
-                n += rec ? 0 : 1;
-            }
-        }
-        REX::INFO("terminal bg: {} old picture(s) removed, none until the first key press", n);
-    }
-
-    // main thread: the terminal movie was just created
-    void StartCapture()
-    {
-        if (g_liveWorld.load() || IniLive(L"bTerminalBg", 1) == 0 || g_bgBusy.exchange(true)) {
-            return;
-        }
-        // the previous picture is gone right away: never show an old one (a failed capture shows
-        // the plain frame colour instead)
-        std::string old;
-        {
-            std::lock_guard lock(g_bgMutex);
-            old.swap(g_bgName);
-        }
-        if (!old.empty()) {
-            DeleteBgFile(old);
-        }
-        const HWND game = FindGameWindow();
-        if (!game) {
-            REX::WARN("terminal bg: no game window");
-            g_bgBusy.store(false);
-            return;
-        }
-        Hud(false);
-        static int        counter = 0;
-        const std::string name = std::format("TerminalBg_{:04}.dds", ++counter);
-        const auto        path = GameDir() / "Data" / "textures" / "interface" / name;
-        const int         delay = IniLive(L"iDelay", 40);
-        const auto        shrink = static_cast<std::uint32_t>(IniLive(L"iShrink", 4));
-        std::thread([path, name, game, delay, shrink] {
-            const auto t0 = std::chrono::steady_clock::now();
-            // a couple of frames for the hidden UI to reach the screen
-            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
-            const std::string err = livebg::CaptureToDds(game, path, shrink);
-            const auto        ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-            {
-                std::lock_guard lock(g_bgMutex);
-                if (err.empty()) {
-                    g_bgName = name;
-                }
-            }
-            REX::INFO("terminal bg {} ({} ms)", err.empty() ? name : "failed: " + err, ms);
-            g_capDoneMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-            g_bgBusy.store(false);
-            g_hudBack.store(true);
-        }).detach();
-    }
-
-    // The data menu stops rendering the world as it opens, so a picture taken
-    // when its movie is created is black. A key press that opens a menu from
-    // plain gameplay (sPreKeys, virtual key codes) takes the picture first;
-    // OnMovieCreated then reuses it instead of capturing again.
-    std::atomic<std::int64_t> g_preAtMs{ -100000 };
     std::atomic<std::int64_t> g_menuClosedMs{ -100000 };
 
     // Carrier on top: the UI hides every menu below the topmost 0x100 menu, but not the
@@ -330,7 +152,7 @@ namespace
     {
         RE::IMenu*                menu{ nullptr };
         RE::Scaleform::GFx::Value loader;
-        std::string               prepared{ "?" };
+        bool                      prepared{ false };  // has been told the dimming
         const char*               tag{ "" };
         bool                      staged{ false };
     };
@@ -375,7 +197,7 @@ namespace
         }
         a_host.menu = a_menu;
         a_host.loader = loader;
-        a_host.prepared = "?";
+        a_host.prepared = false;
         REX::INFO("cover: terminalcover.swf into {} (load {}, added {})", a_host.tag, loading, added);
     }
 
@@ -424,23 +246,6 @@ namespace
         return false;
     }
 
-    // the cover in this host has loaded the current picture
-    [[nodiscard]] bool CoverHostReady(CoverHost& a_host)
-    {
-        if (!a_host.menu || !a_host.loader.IsObject() || g_bgBusy.load()) {
-            return false;
-        }
-        {
-            std::lock_guard lock(g_bgMutex);
-            if (g_bgName.empty() || a_host.prepared != g_bgName) {
-                return false;  // the cover has not been given the current picture yet
-            }
-        }
-        RE::Scaleform::GFx::Value content, cover, idx(0.0), ready, none;
-        return a_host.loader.GetMember("content", &content) && content.IsObject() && content.Invoke("getChildAt", &cover, &idx, 1) &&
-               cover.IsObject() && cover.Invoke("TerminalCoverIsReady", &ready, &none, 0) && ready.IsBoolean() && ready.GetBoolean();
-    }
-
     // Screen of the cover while a sub menu loads = that menu's own background with its vignette: centre,
     // middle, corner (hex), measured 19.10. from video 06-00-52 (radial median of the background,
     // corrected for the video encoding). [Colors] <menu name>=hex,hex,hex overrides. "" = none.
@@ -487,14 +292,6 @@ namespace
         if (a_on) {
             RE::Scaleform::GFx::Value on(true);
             static_cast<void>(CoverCall(g_coverHosts[0], "TerminalCoverShow", on));
-        }
-    }
-
-    void CoverFull(bool a_on)
-    {
-        RE::Scaleform::GFx::Value arg(a_on);
-        for (auto& h : g_coverHosts) {
-            static_cast<void>(CoverCall(h, "TerminalCoverFull", arg));
         }
     }
 
@@ -619,24 +416,8 @@ namespace
                     }
                     const bool sub = n == "InventoryMenu" || n == "SkillsMenu" || n == "PowersMenu" || n == "BSMissionMenu" || fitInTerminal ||
                                      (n == "BarterMenu" && BarterTerminalOn()) || containerTerm;
-                    if (e.opening && n == "BarterMenu") {
-                        g_barterSession.store(false);
-                    }
                     if (e.opening && n == "DataMenu") {
                         g_coverSub.store(nullptr);
-                        // only when one of our keys opened it (sPreKeys): the ship key (F3) or
-                        // another way to a full screen menu also passes the data menu
-                        if (g_quickSub.load() == 3) {
-                            REX::INFO("quick ship: no cover at the data menu's start");
-                        } else if (SteadyMs() - g_preAtMs.load() < 1000) {
-                            CoverRequest();
-                        }
-                        if (g_hudBack.load() && IniLive(L"bPreCoverAtOpen", 1) != 0) {
-                            g_hudBack.store(false);
-                            g_hudBackSinceMs.store(0);
-                            Hud(true);
-                            REX::INFO("UI back at data menu open, under the cover");
-                        }
                     } else if (e.opening && sub) {
                         // the sub menu exists now and draws in a few frames (ends the cover when ready)
                         g_subOpenMs.store(SteadyMs());
@@ -650,7 +431,7 @@ namespace
                             CoverDone("scaled menu closed");
                         }
                         // back into the data menu that came with F2/F4: it builds its window layer
-                        // only now and stays black until its picture is in ("DM done" ends the cover)
+                        // only now ("DM done" ends the cover)
                         if (g_dmTransient.load()) {
                             CoverRequest(400);
                         }
@@ -727,13 +508,6 @@ namespace
     std::mutex                g_addonMutex;
     std::vector<AddonPending> g_addonPending;
 
-    // terminals in the world (no data menu before them): until the window layer is up the menu is hidden with alpha 0 (the
-    // live world stays visible, as the old patched SWFs did) instead of the black cover
-    [[nodiscard]] bool IsWorldTerminal(const RE::BSFixedString& n)
-    {
-        return Is(n, "MissionBoard") || Is(n, "ResearchMenu") || Is(n, "GenesisTerminalMenu");
-    }
-
     void AddonAttach(RE::IMenu* a_menu)
     {
         if (!a_menu || !a_menu->uiMovie || !a_menu->uiMovie->asMovieRoot || !a_menu->menuObj.IsObject()) {
@@ -755,29 +529,15 @@ namespace
             RE::Scaleform::GFx::Value ctxArgs[2] = { RE::Scaleform::GFx::Value(false), domain };
             root->CreateObject(&ctx, "flash.system.LoaderContext", ctxArgs, 2);
         }
-        // a black cover inside the movie until the addon has put the window layer in place (it removes it): the engine draws
-        // its own background for some menus (BSMissionMenu: light grey) in the first frame, only something opaque in the movie
-        // hides that (the carrier class used to add exactly this; alpha 0 on the root hid it too, video 17-43-37: one grey frame)
-        // with the live world there is no such background, and black would flash over the world
-        const bool world = IsWorldTerminal(a_menu->menuName) || g_liveWorld.load();
-        if (world) {
-            static_cast<void>(a_menu->menuObj.SetMember("alpha", RE::Scaleform::GFx::Value(0.0)));
-        }
-        {
-            RE::Scaleform::GFx::Value black, g;
-            root->CreateObject(&black, "flash.display.Sprite");
-            if (black.IsObject() && black.GetMember("graphics", &g) && g.IsObject()) {
-                // world terminal: the cover only marks "addon not there yet" (transparent), the root's alpha hides the menu
-                RE::Scaleform::GFx::Value fillArgs[2] = { RE::Scaleform::GFx::Value(0.0), RE::Scaleform::GFx::Value(world ? 0.0 : 1.0) };
-                RE::Scaleform::GFx::Value rectArgs[4] = { RE::Scaleform::GFx::Value(-3000.0), RE::Scaleform::GFx::Value(-3000.0),
-                    RE::Scaleform::GFx::Value(8000.0), RE::Scaleform::GFx::Value(8000.0) };
-                g.Invoke("beginFill", nullptr, fillArgs, 2);
-                g.Invoke("drawRect", nullptr, rectArgs, 4);
-                g.Invoke("endFill", nullptr, nullptr, 0);
-                static_cast<void>(black.SetMember("name", RE::Scaleform::GFx::Value("TerminalAddonBlack")));
-                static_cast<void>(black.SetMember("mouseEnabled", RE::Scaleform::GFx::Value(false)));
-                a_menu->menuObj.Invoke("addChild", nullptr, &black, 1);
-            }
+        // the menu stays hidden (alpha 0, the world is visible) until the addon has put the window layer in place; an empty
+        // sprite marks "addon not there yet" (the addon renames and removes it, AddonTick looks for it)
+        static_cast<void>(a_menu->menuObj.SetMember("alpha", RE::Scaleform::GFx::Value(0.0)));
+        RE::Scaleform::GFx::Value marker;
+        root->CreateObject(&marker, "flash.display.Sprite");
+        if (marker.IsObject()) {
+            static_cast<void>(marker.SetMember("name", RE::Scaleform::GFx::Value("TerminalAddonWait")));
+            static_cast<void>(marker.SetMember("mouseEnabled", RE::Scaleform::GFx::Value(false)));
+            a_menu->menuObj.Invoke("addChild", nullptr, &marker, 1);
         }
         bool loading = false;
         if (ctx.IsObject()) {
@@ -827,13 +587,13 @@ namespace
                 if (!menu) {
                     done = now - it->sinceMs > 400;
                 } else if (menu->menuObj.IsObject()) {
-                    RE::Scaleform::GFx::Value cover, nm("TerminalAddonBlack");
-                    const bool                have = menu->menuObj.Invoke("getChildByName", &cover, &nm, 1) && cover.IsObject();
+                    RE::Scaleform::GFx::Value marker, nm("TerminalAddonWait");
+                    const bool                have = menu->menuObj.Invoke("getChildByName", &marker, &nm, 1) && marker.IsObject();
                     if (!have) {
                         REX::INFO("addon: {} shown after {} ms", it->name, now - it->sinceMs);
                         done = true;
                     } else if (now - it->sinceMs > timeout) {
-                        menu->menuObj.Invoke("removeChild", nullptr, &cover, 1);
+                        menu->menuObj.Invoke("removeChild", nullptr, &marker, 1);
                         static_cast<void>(menu->menuObj.SetMember("alpha", RE::Scaleform::GFx::Value(1.0)));
                         REX::WARN("addon: {} did not report in {} ms - shown without it", it->name, timeout);
                         done = true;
@@ -844,13 +604,7 @@ namespace
         }
     }
 
-    [[nodiscard]] bool BarterMenuOpen()
-    {
-        std::lock_guard lock(g_openMenusMutex);
-        return g_openMenus.contains("BarterMenu");
-    }
-
-    // [Live] bTerminalBarter: trader menu in the terminal screen (needs the world picture)
+    // [Live] bTerminalBarter: trader menu in the terminal screen
     [[nodiscard]] bool BarterTerminalOn()
     {
         // the trader menu runs in the terminal screen only with the Inventory Menu UI Overhaul (its SWF has the terminal
@@ -891,19 +645,11 @@ namespace
         return pid == GetCurrentProcessId();
     }
 
-    // a menu may wait until the world picture is taken (not needed with the live world)
-    [[nodiscard]] bool CanHoldForPicture()
-    {
-        return !g_liveWorld.load() && IniLive(L"bDelayOpen", 1) != 0 && IniLive(L"bTerminalBg", 1) != 0 && GameForeground() && !g_bgBusy.load();
-    }
-
-    // ---- delayed menu open (18.10.) ----------------------------------------------------------------
+    // ---- menu messages (18.10.) --------------------------------------------------------------------
     // The game asks for a menu with UIMessageQueue::AddMessage(name, kShow) (1.16.244: ID 130659,
     // +0x25556a0; it only appends to the queue under a lock, so a message can be added later from
-    // another thread). A kShow for the data menu from the game is held back here: the world picture
-    // is taken first and the message (with everything queued behind it, in order) goes on once the
-    // cover in HUDMessagesMenu has the picture. Keys and input stay untouched - the game decides
-    // tap/hold (Tab = data menu / map) itself. Replaces the raw input hook (key hold) of the same day.
+    // another thread). The hook drops requests that come from a key still held, and holds the
+    // MissionBoard's hide for its fade.
     using AddMessage_t = std::int64_t (*)(void*, const RE::BSFixedString&, std::uint32_t);
     AddMessage_t g_origAddMessage = nullptr;  // trampoline: the original function
 
@@ -913,10 +659,8 @@ namespace
         RE::BSFixedString   name;
         std::uint32_t       type;
     };
-    std::mutex                  g_msgMutex;
-    std::vector<PendingMessage> g_pending;
-    std::atomic<std::int64_t>   g_pendingSinceMs{ 0 };
-    thread_local bool           t_flushing = false;
+    std::mutex        g_msgMutex;
+    thread_local bool t_flushing = false;
 
     [[nodiscard]] bool LoggedMenu(std::string_view n)
     {
@@ -951,56 +695,15 @@ namespace
         const char*            c = a_name.c_str();
         const std::string_view n = c ? c : "";
         const char*            what = a_type == 0 ? "show" : (a_type == 2 ? "hide" : "update");
-        {
-            std::lock_guard lock(g_msgMutex);
-            if (!g_pending.empty()) {  // keep the order behind a held message
-                g_pending.push_back({ a_queue, a_name, a_type });
-                REX::INFO("ui message {} {}: queued behind the held data menu", n, what);
-                return 0;
-            }
-        }
         if (a_type == 0 && n == "GalaxyStarMapMenu" && MapHoldBlocked()) {
             REX::INFO("ui message GalaxyStarMapMenu show dropped: Tab held since a menu closed");
             return 0;
-        }
-        if (a_type == 0 && n == "GalaxyStarMapMenu" && !OtherMenuOpen() && IniLive(L"bMapPicture", 1) != 0) {
-            // the map opened from the game: its missions menu sits in the terminal, but with the map open no picture of
-            // the world can be taken any more (navy behind the terminal, 07.11.) - take it before the map, it stays while
-            // the map is open (BgCleanupTick waits for all menus to close)
-            if (CanHoldForPicture()) {
-                std::lock_guard lock(g_msgMutex);
-                g_pending.push_back({ a_queue, a_name, a_type });
-                g_pendingSinceMs.store(SteadyMs());
-                g_captureRequest.store(true);
-                REX::INFO("ui message GalaxyStarMapMenu show held until the world picture is there");
-                return 0;
-            }
         }
         if (a_type == 0 && n == "DataMenu" && !OtherMenuOpen()) {
             // closing a menu with a key: the menu is gone at once (instant close) and the release of the
             // key reached the game as a new tap - the data menu opened again (15:52:54 log, 44-112 ms)
             if (SteadyMs() - g_dataMenuClosedMs.load() < IniLive(L"iReopenBlockMs", 300)) {
                 REX::INFO("ui message DataMenu show dropped: {} ms after it closed", SteadyMs() - g_dataMenuClosedMs.load());
-                return 0;
-            }
-            if (CanHoldForPicture()) {
-                std::lock_guard lock(g_msgMutex);
-                g_pending.push_back({ a_queue, a_name, a_type });
-                g_pendingSinceMs.store(SteadyMs());
-                g_captureRequest.store(true);
-                REX::INFO("ui message DataMenu show held until the world picture is there");
-                return 0;
-            }
-        }
-        if (a_type == 0 && n == "DataSlateMenu" && !OtherMenuOpen()) {
-            // a data slate read in the world: the same held open as the data menu's, so the slate gets its own
-            // picture of the world (from the inventory it lies over the inventory's picture, no hold there)
-            if (CanHoldForPicture()) {
-                std::lock_guard lock(g_msgMutex);
-                g_pending.push_back({ a_queue, a_name, a_type });
-                g_pendingSinceMs.store(SteadyMs());
-                g_captureRequest.store(true);
-                REX::INFO("ui message DataSlateMenu show held until the world picture is there");
                 return 0;
             }
         }
@@ -1039,60 +742,22 @@ namespace
     }
 
 
-    // ---- trader menu (BarterMenu) open ------------------------------------------------------------------------------
-    // The trader menu is not opened through AddMessage(name, type) (no "show" in the log, only the "hide"): the game calls
-    // the function at +0xa41050 (queue, name*, ?, data*), which builds a kShow message with a 4 byte value (the vendor
-    // handle) and adds it. A dialogue stays open below, the engine then draws the menu on black, so a picture of the
-    // world has to be taken BEFORE the menu shows: this show is held back like the data menu's (UI hidden, picture,
-    // message goes on). Read 24.10. with capstone: callers +0x1f21df7 and +0x1fca8f9 pass the BarterMenu name.
+    // ---- menus opened with data ---------------------------------------------------------------------------------------
+    // Some menus (the trader, the map held open with Tab) do not come through AddMessage(name, type): the game calls the
+    // function at +0xa41050 (queue, name*, ?, data*), which builds a kShow message with a 4 byte value and adds it.
     using AddShowData_t = std::int64_t (*)(void*, const RE::BSFixedString*, std::uint64_t, const std::uint32_t*);
     AddShowData_t g_origAddShowData = nullptr;
-
-    struct HeldShow
-    {
-        void*             queue;
-        RE::BSFixedString name;
-        std::uint64_t     r8;
-        std::uint32_t     data;
-    };
-    std::optional<HeldShow>   g_heldShow;
-    std::atomic<std::int64_t> g_heldShowSinceMs{ 0 };
-    thread_local bool         t_flushShow = false;
 
     std::int64_t HookedAddShowData(void* a_queue, const RE::BSFixedString* a_name, std::uint64_t a_r8, const std::uint32_t* a_data)
     {
         // the map held open with Tab has no AddMessage show (log 07.11. 01:21:26, 01:21:48): measured here whether it comes this way
-        if (!t_flushShow && a_name) {
+        if (a_name) {
             const char*            c = a_name->c_str();
             const std::string_view n = c ? c : "";
-            if (n != "BarterMenu") {
-                REX::INFO("ui message {} show with data", n);
-            }
+            REX::INFO("ui message {} show with data", n);
             if (n == "GalaxyStarMapMenu" && MapHoldBlocked()) {
                 REX::INFO("ui message GalaxyStarMapMenu show with data dropped: Tab held since a menu closed");
                 return 0;
-            }
-        }
-        if (!t_flushShow && a_name && a_data) {
-            const char*            c = a_name->c_str();
-            const std::string_view n = c ? c : "";
-            if (n == "BarterMenu") {
-                REX::INFO("ui message BarterMenu show (data {})", *a_data);
-                if (BarterTerminalOn() && CanHoldForPicture() && !BarterMenuOpen()) {
-                    if (const auto col = MenuScreenColors(n); !col.empty()) {
-                        CoverScreen(col);
-                    }
-                    {
-                        std::lock_guard lock(g_msgMutex);
-                        g_heldShow = HeldShow{ a_queue, *a_name, a_r8, *a_data };
-                    }
-                    g_heldShowSinceMs.store(SteadyMs());
-                    g_barterSinceMs.store(SteadyMs());
-                    g_barterSession.store(true);
-                    g_captureRequest.store(true);
-                    REX::INFO("ui message BarterMenu show held until the world picture is there");
-                    return 0;
-                }
             }
         }
         return g_origAddShowData(a_queue, a_name, a_r8, a_data);
@@ -1104,7 +769,7 @@ namespace
         const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
         const auto target = base + 0xa41050;
         if (!Readable(reinterpret_cast<void*>(target), 16) || std::memcmp(reinterpret_cast<void*>(target), kPrologue, 16) != 0) {
-            REX::WARN("ui message hook: unexpected bytes at the show-with-data function {:#x}, no trader hold", target);
+            REX::WARN("ui message hook: unexpected bytes at the show-with-data function {:#x}, no hook", target);
             return false;
         }
         auto* tramp = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
@@ -1125,7 +790,7 @@ namespace
         patch[14] = 0x90;
         patch[15] = 0x90;
         REL::WriteSafe(target, patch, sizeof(patch));
-        REX::INFO("trader menu hook installed at +{:#x}", target - base);
+        REX::INFO("show-with-data hook installed at +{:#x}", target - base);
         return true;
     }
 
@@ -1164,9 +829,8 @@ namespace
 
     // Own quick keys ([Keys], virtual key codes; the game's Quick-* bindings are unbound). The game's own
     // quick keys open the data menu directly and hidden (no queue message, log 16:25): black/navy
-    // frames and no picture in time. Here the key only asks for the data menu like Tab (held until
-    // the picture is there); the data menu SWF then picks the sub menu itself (TerminalBridgeQuick, the
-    // same event as a click) and closes straight into the game when the sub menu closes.
+    // frames. Here the key only asks for the data menu like Tab; the data menu SWF then picks the sub menu itself
+    // (TerminalBridgeQuick, the same event as a click) and closes straight into the game when the sub menu closes.
     // Only reads the key state.
     std::atomic<std::int64_t> g_quickAtMs{ -100000 };
     constexpr const char*     kQuickNames[] = { "", "Missions", "Inventory", "Ship", "Skills", "Powers" };
@@ -1189,7 +853,7 @@ namespace
         }
         int pressed = 0;
         // Missions key with a hold: the game keeps its own Quick-Missions binding on [Keys] iMissionsNative (hold = pick
-        // the active mission). A short press is ours (world picture first, decided on release); once the key has been
+        // the active mission). A short press is ours (decided on release); once the key has been
         // down for iMissionsHoldMs the native key is pressed for the game and released with ours.
         static std::int64_t missionsDownAt = 0;
         static bool         missionsPending = false;
@@ -1266,11 +930,11 @@ namespace
             }
             return;
         }
-        if (OtherMenuOpen() || g_bgBusy.load()) {
+        if (OtherMenuOpen()) {
             return;
         }
         if (pressed == 3) {
-            // ship: full screen menu, no terminal, no picture - ask for it directly like the game does for
+            // ship: full screen menu, no terminal - ask for it directly like the game does for
             // the star map (no data menu, no cover)
             REX::INFO("quick key {}: ship menu directly", keys[pressed]);
             queue->AddMessage(RE::BSFixedString("SpaceshipEditorMenu"), RE::UI_MESSAGE_TYPE::kShow);
@@ -1282,7 +946,7 @@ namespace
         queue->AddMessage(RE::BSFixedString("DataMenu"), RE::UI_MESSAGE_TYPE::kShow);
     }
 
-    // heartbeat (behind the menu advance): take the picture for a held message, let the messages go once the cover has it
+    // heartbeat: the held MissionBoard hide goes on once the addon has faded the terminal out
     void FadeTick()
     {
         std::optional<PendingMessage> go;
@@ -1306,171 +970,19 @@ namespace
         t_flushing = false;
     }
 
-    void PendingTick()
-    {
-        QuickKeyTick();
-        FadeTick();
-        if (g_captureRequest.exchange(false) && !g_bgBusy.load()) {
-            g_preAtMs.store(SteadyMs());
-            StartCapture();
-        }
-        {
-            std::optional<HeldShow> go;
-            // no menu open below the trader (the dialogue was closed first, e.g. Akila): when the menu opens the engine stops
-            // drawing the world and the cover, which was not up yet (UI hidden, CursorMenu just reopened), came 240 ms
-            // later - black in between (video 25.10. 09-26-52). With a dialogue below (New Atlantis) the world stays.
-            const bool barterNoMenu = !OtherMenuOpen();
-            static std::int64_t barterLeadAt = 0;
-            {
-                std::lock_guard lock(g_msgMutex);
-                if (g_heldShow) {
-                    const auto now = SteadyMs();
-                    const auto since = g_heldShowSinceMs.load();
-                    const auto done = g_capDoneMs.load();
-                    const bool busy = g_bgBusy.load();
-                    const bool ready = CoverHostReady(g_coverHosts[0]) ||
-                                       (!busy && done >= since && now - done >= IniLive(L"iDelayFallbackMs", 150)) ||
-                                       (!busy && done < since && now - since >= 300) || now - since >= IniLive(L"iDelayMaxMs", 600);
-                    if (ready && barterNoMenu) {
-                        if (barterLeadAt == 0) {
-                            barterLeadAt = now;
-                            // [Live] bBarterFullCover=1 (default): picture over the WHOLE screen first. 0 = off (tested 18.11.: the navy full
-                            // screen before the frame stays, it comes from the trader menu SWF, not from this cover)
-                            if (IniLive(L"bBarterFullCover", 1) != 0) {
-                                CoverFull(true);
-                            }
-                            CoverRequest(IniLive(L"iBarterLeadMs", 100) + IniLive(L"iBarterCoverMs", 400));
-                            if (g_hudBack.exchange(false)) {
-                                g_hudBackSinceMs.store(0);
-                                Hud(true);
-                            }
-                            REX::INFO("trader menu: UI back and picture over the screen first, menu in {} ms", IniLive(L"iBarterLeadMs", 100));
-                        }
-                        if (now - barterLeadAt < IniLive(L"iBarterLeadMs", 100)) {
-                            return;
-                        }
-                    }
-                    if (ready) {
-                        barterLeadAt = 0;
-                        go = g_heldShow;
-                        g_heldShow.reset();
-                    }
-                }
-            }
-            if (go) {
-                t_flushShow = true;
-                g_origAddShowData(go->queue, &go->name, go->r8, &go->data);
-                t_flushShow = false;
-                REX::INFO("trader menu show given back after {} ms", SteadyMs() - g_heldShowSinceMs.load());
-            }
-        }
-        std::vector<PendingMessage> out;
-        {
-            std::lock_guard lock(g_msgMutex);
-            if (g_pending.empty()) {
-                return;
-            }
-            const auto now = SteadyMs();
-            const auto since = g_pendingSinceMs.load();
-            const auto done = g_capDoneMs.load();
-            const bool busy = g_bgBusy.load();
-            const bool ready = CoverHostReady(g_coverHosts[0]) ||
-                               (!busy && done >= since && now - done >= IniLive(L"iDelayFallbackMs", 150)) ||
-                               (!busy && done < since && now - since >= 300) ||  // no picture was taken
-                               now - since >= IniLive(L"iDelayMaxMs", 600);
-            if (!ready) {
-                return;
-            }
-            // a data slate: the picture goes up first and the menu follows a few frames later - the engine draws one
-            // black frame when the menu opens and the cover set in the same moment came one frame too late (video 23-30-02)
-            static std::int64_t leadAt = 0;
-            bool                slate = false;
-            for (const auto& m : g_pending) {
-                slate = slate || (m.type == 0 && m.name.c_str() && std::string_view(m.name.c_str()) == "DataSlateMenu");
-            }
-            if (slate) {
-                if (leadAt == 0) {
-                    leadAt = now;
-                    CoverFull(true);
-                    CoverRequest(static_cast<int>(IniLive(L"iSlateLeadMs", 100) + IniLive(L"iSlateCoverMs", 350)));
-                    // the UI (and with it the cover in HUDMessagesMenu/CursorMenu) is still hidden from the picture-taking until a
-                    // menu opens - the cover stayed invisible and the black frame of the opening menu showed (video 23-33-56)
-                    if (g_hudBack.exchange(false)) {
-                        g_hudBackSinceMs.store(0);
-                        Hud(true);
-                    }
-                    REX::INFO("data slate: UI back and picture over the screen first, menu in {} ms", IniLive(L"iSlateLeadMs", 100));
-                }
-                if (now - leadAt < IniLive(L"iSlateLeadMs", 100)) {
-                    return;
-                }
-                leadAt = 0;
-            }
-            out.swap(g_pending);
-        }
-        t_flushing = true;
-        for (auto& m : out) {
-            if (m.type == 0 && m.name.c_str() && std::string_view(m.name.c_str()) == "DataSlateMenu") {
-                // the menu opens a few frames later and the engine draws one black frame first (video 23-23-07,
-                // HUDMessagesMenu is gone by then): the picture over the whole screen from the CursorMenu copy, the
-                // slate's own picture (same file) is up under it by the time this ends
-                CoverRequest(IniLive(L"iSlateCoverMs", 350));
-            }
-            g_origAddMessage(m.queue, m.name, m.type);
-        }
-        t_flushing = false;
-        REX::INFO("ui messages given back after {} ms ({})", SteadyMs() - g_pendingSinceMs.load(), out.size());
-    }
-
-    // heartbeat behind the menu advance (InstallPostAdvanceHeartbeat), every frame: bring the UI back after the capture, take the
-    // picture on the open key
+    // every frame, see InstallPostAdvanceHeartbeat
     class Heartbeat final : public SFSE::ITaskDelegate
     {
     public:
         void Destroy() override {}  // static, never freed
         void Run() override
         {
-            // the picture is taken: show the UI again only once the menu is open (it covers the
-            // HUD, so switching back is invisible) - showing it right away let the HUD blink up
-            // between the picture and the menu. A key that opened no menu: after 300 ms.
-            // the picture is taken: the UI comes back together with the cover when the data menu opens
-            // (menu-open event) - it covers the HUD there. No menu after 500 ms: back anyway.
-            if (g_hudBack.load()) {
-                if (g_hudBackSinceMs.load() == 0) {
-                    g_hudBackSinceMs.store(SteadyMs());
-                }
-                // trader menu held for its picture: the dialogue UI stays hidden until the menu is open
-                const bool barterWait = g_barterSession.load() && SteadyMs() - g_barterSinceMs.load() < 2500;
-                if (barterWait ? BarterMenuOpen() : (OtherMenuOpen() || SteadyMs() - g_hudBackSinceMs.load() > 500)) {
-                    g_hudBack.store(false);
-                    g_hudBackSinceMs.store(0);
-                    Hud(true);
-                }
-            }
             MovieTick();
-            PendingTick();
-            BgCleanupTick();
+            QuickKeyTick();
+            FadeTick();
             FitContentTick();
             CursorCoverTick();
             AddonTick();
-        }
-
-        // back in the game (no menu but HUD/cursor/fader for 1.5 s): the picture was only for that
-        // menu session - delete it, the next key press takes a new one
-        static void BgCleanupTick()
-        {
-            // (not right after a key press either: its menu opens only a moment after the picture)
-            if (g_bgBusy.load() || OtherMenuOpen() || SteadyMs() - g_menuClosedMs.load() < 1500 || SteadyMs() - g_preAtMs.load() < 1500) {
-                return;
-            }
-            std::string old;
-            {
-                std::lock_guard lock(g_bgMutex);
-                old.swap(g_bgName);
-            }
-            if (!old.empty()) {
-                DeleteBgFile(old);
-            }
         }
 
         static void CursorCoverTick()
@@ -1481,26 +993,21 @@ namespace
                     CoverFrame(false);  // not the status page: the flat screen as before
                 }
             }
-            // terminalcover.swf (in HUDMessagesMenu and CursorMenu) draws the terminal: world picture
-            // border, frame and an empty screen; give each copy the current picture to preload
-            const auto name = BgAnswer();
-            if (name != "pending") {  // "" resets the cover to the plain frame colour
-                for (auto& h : g_coverHosts) {
-                    if (h.prepared != name) {
-                        RE::Scaleform::GFx::Value arg(name.c_str());
-                        if (CoverCall(h, "TerminalCoverPrepare", arg)) {
-                            REX::INFO("cover picture '{}' in {}", name, h.tag);
-                            h.prepared = name;
-                            if (&h == &g_coverHosts[1] && !h.staged) {
-                                // the CursorMenu's root follows the mouse and is moved by the input, not in step with
-                                // the cover's own placement: with the mouse moving the whole terminal image jumped
-                                // back and forth (video 19-56-25, 25.7 s). The layer goes to the stage instead.
-                                RE::Scaleform::GFx::Value on(true);
-                                h.staged = CoverCall(h, "TerminalCoverStage", on);
-                                REX::INFO("cover layer of {} moved to the stage: {}", h.tag, h.staged);
-                            }
-                        }
-                    }
+            // terminalcover.swf (in HUDMessagesMenu and CursorMenu) draws the terminal: frame and an empty screen
+            for (auto& h : g_coverHosts) {
+                const RE::Scaleform::GFx::Value dim(static_cast<double>(g_liveDim));
+                if (h.prepared || !CoverCall(h, "TerminalCoverDim", dim)) {
+                    continue;
+                }
+                h.prepared = true;
+                REX::INFO("cover ready in {}", h.tag);
+                if (&h == &g_coverHosts[1] && !h.staged) {
+                    // the CursorMenu's root follows the mouse and is moved by the input, not in step with
+                    // the cover's own placement: with the mouse moving the whole terminal image jumped
+                    // back and forth (video 19-56-25, 25.7 s). The layer goes to the stage instead.
+                    const RE::Scaleform::GFx::Value on(true);
+                    h.staged = CoverCall(h, "TerminalCoverStage", on);
+                    REX::INFO("cover layer of {} moved to the stage: {}", h.tag, h.staged);
                 }
             }
             if (!g_coverShown) {
@@ -1514,14 +1021,11 @@ namespace
                     return;
                 }
             }
-            // a picture still being taken keeps the cover (at most 1 s)
-            const auto since = SteadyMs() - g_coverSinceMs.load();
-            if (!g_frameSession.load() && SteadyMs() >= g_coverUntilMs.load() && (!g_bgBusy.load() || since > 1000)) {
-                REX::INFO("cursor cover timeout after {} ms", since);
+            if (!g_frameSession.load() && SteadyMs() >= g_coverUntilMs.load()) {
+                REX::INFO("cursor cover timeout after {} ms", SteadyMs() - g_coverSinceMs.load());
                 CoverApply(false);
             }
         }
-
     };
 
     using Params = RE::Scaleform::GFx::FunctionHandler::Params;
@@ -1533,13 +1037,13 @@ namespace
         }
     }
 
-    // TerminalBridgeBg() -> String: see BgAnswer
-    class BgHandler final : public RE::Scaleform::GFx::FunctionHandler
+    // TerminalBridgeDim() -> String: darken the live world around the terminal by this many percent
+    class DimHandler final : public RE::Scaleform::GFx::FunctionHandler
     {
     public:
         void Call(const Params& p) override
         {
-            ReturnString(p, BgAnswer());
+            ReturnString(p, std::to_string(g_liveDim));
         }
     };
 
@@ -1554,14 +1058,7 @@ namespace
         {
             const int  i = g_quickSub.exchange(0);
             const bool ok = i > 0 && i < 6 && SteadyMs() - g_quickAtMs.load() < 3000;
-            if (ok && i == 3) {
-                // full screen menu: the world picture alone until the ship is drawn (~1.7 s after the
-                // menu opens, video 12-48-03: black until then); the plain cover time-out ends it
-                g_quickShipAtMs.store(SteadyMs());
-                g_quickSession.store(true);
-                CoverFull(true);
-                CoverRequest(IniLive(L"iShipCoverMs", 1900));
-            } else if (ok) {
+            if (ok) {
                 g_quickSession.store(true);
                 CoverScreen(MenuScreenColors(kQuickMenus[i]));
                 CoverRequest(1500);
@@ -1617,21 +1114,17 @@ namespace
                 // visible); the switch to the sub menu comes right after
                 const std::string_view line = p.args[0].GetString();
                 if (line.find("label=CloseShortAnimFast") != std::string_view::npos) {
-                    if (SteadyMs() - g_quickShipAtMs.load() < 2000) {
-                        REX::INFO("quick ship: no cover for the switch");
-                    } else {
-                        CoverRequest(400);
-                        // not for a quick key: its target is known (never the status page) and the open screen showed
-                        // the data menu's content for ~80 ms (video 25.10. 08-27-15, frame with moon and ship)
-                        if (g_coverShown && !g_quickSession.load() && SteadyMs() - g_subShowAtMs.load() > 150) {
-                            CoverFrame(true);  // frame only, the screen stays open (doll) until the target is known
-                            g_deferScreenAtMs.store(SteadyMs() + 80);
-                        }
+                    CoverRequest(400);
+                    // not for a quick key: its target is known (never the status page) and the open screen showed
+                    // the data menu's content for ~80 ms (video 25.10. 08-27-15, frame with moon and ship)
+                    if (g_coverShown && !g_quickSession.load() && SteadyMs() - g_subShowAtMs.load() > 150) {
+                        CoverFrame(true);  // frame only, the screen stays open (doll) until the target is known
+                        g_deferScreenAtMs.store(SteadyMs() + 80);
                     }
                 } else if (line.find("transient data menu (quick entry)") != std::string_view::npos) {
                     g_dmTransient.store(true);
                 } else if (line.find("DM done") != std::string_view::npos) {
-                    // data menu, powers or missions: window layer and picture are up
+                    // data menu, powers or missions: the window layer is up
                     g_dmTransient.store(false);
                     if (g_quickSession.load()) {
                         REX::INFO("quick: cover stays until the sub menu is up");
@@ -1747,8 +1240,7 @@ namespace
     }
 
     // menus whose window layer sits in the child ButtonBar_mc (sealed menu classes that
-    // FFDec cannot rewrite): the bridge functions are attached there, and the world
-    // picture comes from the key press before the menu (the world is gone afterwards)
+    // FFDec cannot rewrite): the bridge functions are attached there
     [[nodiscard]] bool IsChildHooked(const RE::BSFixedString& n)
     {
         return Is(n, "DataMenu") || Is(n, "BSMissionMenu") || Is(n, "PowersMenu");
@@ -1822,7 +1314,7 @@ namespace
     }
 
     // The vanilla inventory (without our Inventory Menu UI Overhaul) opened from the terminal data menu:
-    // scaled and moved into the terminal screen by the bridge, the cover shows only frame and picture border
+    // scaled and moved into the terminal screen by the bridge, the cover shows only the frame
     // (test 19.10.). Terminal screen in the 1920 x 1080 layout: x 220, y 110, 1480 x 832.
     // Prompts like in the other terminal menus: bottom right of the screen (their button bar ends 53 px
     // before the screen's right edge, text row 890 px from the top in the 1920 x 1080 layout). The menu's own
@@ -1930,7 +1422,7 @@ namespace
         const double shift = a_prompts && Is(menu->menuName, "AlmanacMenu") ? IniLive(L"iFitShiftX", 25) * k : 0.0;
         static_cast<void>(o.SetMember("x", RE::Scaleform::GFx::Value(220.0 / 1920.0 * sw + shift)));
         static_cast<void>(o.SetMember("y", RE::Scaleform::GFx::Value(110.0 / 1080.0 * sh)));
-        if (g_liveWorld.load() && Is(menu->menuName, "SkillsMenu") && menu->uiMovie && menu->uiMovie->asMovieRoot) {
+        if (Is(menu->menuName, "SkillsMenu") && menu->uiMovie && menu->uiMovie->asMovieRoot) {
             // its 3324 px wide backdrop would reach past the frame onto the live world
             RE::Scaleform::GFx::Value       rect;
             const RE::Scaleform::GFx::Value size[4] = { RE::Scaleform::GFx::Value(0.0), RE::Scaleform::GFx::Value(0.0), RE::Scaleform::GFx::Value(sw), RE::Scaleform::GFx::Value(sh) };
@@ -2011,14 +1503,6 @@ namespace
         if (!menu->uiMovie || !menu->uiMovie->asMovieRoot || !menu->menuObj.IsObject()) {
             return;
         }
-        // start first: the SWF finds "pending" from its very first frame; a picture
-        // the open key already took a moment ago is reused (data menu: the world
-        // is already gone when the movie is created)
-        // The data menu is never captured here: once its movie exists the world
-        // is gone, only the key press before it can take a picture.
-        if (SteadyMs() - g_preAtMs.load() > 1500 && !IsChildHooked(menu->menuName)) {
-            StartCapture();
-        }
         auto*                    root = menu->uiMovie->asMovieRoot.get();
         // DataMenu is a sealed class (FFDec cannot rewrite it): the window layer
         // sits in its child ButtonBar_mc (DataButtonBar, dynamic), attach there
@@ -2027,15 +1511,15 @@ namespace
         if (IsChildHooked(menu->menuName) || IsAddonMenu(menu->menuName)) {
             RE::Scaleform::GFx::Value child;
             if (!menu->menuObj.GetMember("ButtonBar_mc", &child) || !child.IsObject()) {
-                REX::WARN("DataMenu: ButtonBar_mc not found, no background");
+                REX::WARN("DataMenu: ButtonBar_mc not found, no terminal layer");
                 return;
             }
             host = child;
         }
         RE::Scaleform::GFx::Value fn;
-        root->CreateFunction(&fn, new BgHandler());
-        if (!host.SetMember("TerminalBridgeBg", fn)) {
-            REX::WARN("could not attach TerminalBridgeBg");
+        root->CreateFunction(&fn, new DimHandler());
+        if (!host.SetMember("TerminalBridgeDim", fn)) {
+            REX::WARN("could not attach TerminalBridgeDim");
         }
         RE::Scaleform::GFx::Value testFn;
         root->CreateFunction(&testFn, new TestHandler());
@@ -2168,14 +1652,7 @@ namespace
 
     void InitLiveWorld()
     {
-        if (IniLive(L"bLiveWorldRender", 1) == 0) {
-            g_liveWorld.store(false);
-            REX::INFO("live world: off, using world pictures");
-            return;
-        }
-        if (const int dim = std::clamp(IniLive(L"iLiveDimAlpha", 0), 0, 100); dim > 0) {
-            g_liveToken = std::format("live:{}", dim);
-        }
+        g_liveDim = std::clamp(IniLive(L"iLiveDimAlpha", 0), 0, 100);
 
         // only menus that sit in the terminal: a full screen menu would show the world around its edges
         const bool dataMenus = IsAddonMenu(RE::BSFixedString("DataMenu"));
@@ -2196,11 +1673,10 @@ namespace
         }
 
         if (!InstallSubmitFrameHooks()) {
-            g_liveWorld.store(false);
-            REX::ERROR("live world: could not hook the MainSubmitFrame calls, using world pictures");
+            REX::ERROR("live world: could not hook the MainSubmitFrame calls, no world behind the modal menus");
             return;
         }
-        REX::INFO("live world: on ({}, {} modal menus)", g_liveToken, g_liveMenus.size());
+        REX::INFO("live world: on ({} modal menus, darkened by {} %)", g_liveMenus.size(), g_liveDim);
     }
 
     void Start()
@@ -2213,7 +1689,6 @@ namespace
         if (const auto* messaging = SFSE::GetMessagingInterface()) {
             messaging->RegisterListener([](SFSE::MessagingInterface::Message* msg) {
                 if (msg && msg->type == SFSE::MessagingInterface::kPostDataLoad) {
-                    LoadNewestBg();
                     InitLiveWorld();
                     InstallDataMenuBelow();
                     if (IniLive(L"bDelayOpen", 1) != 0) {
@@ -2237,9 +1712,6 @@ namespace
     }
 }
 
-// For the other menu mods (Inventory Menu UI Overhaul, Skills Menu Redesign): the world picture of
-// the current menu session. Returns 2 and the file name (under Data\textures\interface) in a_out,
-// 1 while it is being taken, 0 if there is none (then no picture at all - never an older one).
 // 1 if the trader menu runs in the terminal screen ([Live] bTerminalBarter), so a menu mod sets its terminal mode
 extern "C" __declspec(dllexport) int TerminalBarterOn()
 {
@@ -2261,20 +1733,14 @@ extern "C" __declspec(dllexport) int TerminalMenusOn()
     return IsAddonMenu(RE::BSFixedString("DataMenu")) ? 1 : 0;
 }
 
+// Kept for the other menu mods (Inventory Menu UI Overhaul, Skills Menu Redesign), which ask here for a picture of the world
+// behind the menu: there are none any more, the answer is always 0 ("no picture")
 extern "C" __declspec(dllexport) int TerminalBgCurrent(char* a_out, int a_cap)
 {
     if (a_out && a_cap > 0) {
         a_out[0] = '\0';
     }
-    if (g_bgBusy.load()) {
-        return 1;
-    }
-    std::lock_guard lock(g_bgMutex);
-    if (g_bgName.empty() || !a_out || a_cap <= static_cast<int>(g_bgName.size())) {
-        return 0;
-    }
-    std::memcpy(a_out, g_bgName.c_str(), g_bgName.size() + 1);
-    return 2;
+    return 0;
 }
 
 SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
