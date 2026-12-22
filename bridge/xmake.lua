@@ -1,6 +1,7 @@
 set_xmakever("3.0.0")
 
-includes("../../CommonLibSF-libxse")
+-- CommonLibSF next to this repository, under either name
+includes(os.isdir(path.join(os.scriptdir(), "../../commonlibsf")) and "../../commonlibsf" or "../../CommonLibSF-libxse")
 
 set_project("TerminalBgBridge")
 set_version("0.1.0")
