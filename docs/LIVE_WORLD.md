@@ -31,7 +31,7 @@ Two additional call hooks keep Menu3D previews temporally stable, and one clips 
 
 | Call | Purpose |
 |---|---|
-| ID 144566 `+0xE8` | Give each secondary scene handle its own engine-constructed `HistoryTable` (`0x68` bytes, evicted after 120 idle frames) |
+| ID 144566 `+0xE8` | Give each secondary scene handle its own engine-constructed `HistoryTable` (`0x68` bytes) from a fixed-cap reusable pool (idle slots are reused with a 1-frame reset flag instead of calling `HistoryTable::Dtor` mid-session) |
 | ID 54144 `+0x157` | Request the engine's menu upscaler fallback (`CAS` + `TemporalAA_idTech7`) whenever UI Menu3D scenes append onto a live world scene |
 | ID 130455 `+0x275` | Re-apply `Scaleform::Render::Viewport::View_UseScissorRect` (`0x04`) to fitted `SkillsMenu` right after `IMenu::UpdateViewport` (`ID 130641`) so its 3324 px `InspectPopup` backdrop and offscreen `SkillTab` panels clip via DX12 `RSSetScissorRects` with `DepthStencil_Disabled` |
 
