@@ -876,6 +876,9 @@ package
          this._wHolders(false);
       }
 
+      // sprites with a single still child that is kept within the screen, see _wFit
+      private var _wFitted:Array = [];
+
       // The vanilla menus have artwork larger than the screen of the tablet. It
       // would lie over the live world, so it is cut or shrunk here.
       private function _wClipArt() : void
@@ -885,12 +888,8 @@ package
          var i:int = 0;
          if(host.indexOf("DataMenu") >= 0)
          {
-            c = this._wPart(this._h,"Animated3DReveal_mc");
-            if(c != null && (c.x < -50 || c.scaleX > 1.05))
-            {
-               c.x = 0;
-               c.scaleX = 1;
-            }
+            // slides in wider than the screen, then fades out and uncovers the 3D previews (doll, planet, ship)
+            this._wFit(this._wPart(this._h,"Animated3DReveal_mc"));
             return;
          }
          if(this._wGenesis)
@@ -908,9 +907,10 @@ package
          }
          if(this._wResearch)
          {
-            this._wClipBlur("ProjectComplete_mc");
-            this._wClipBlur("SuddenEvent_mc");
-            this._wClipBlur("VolumeSelection_mc");
+            // the blurred backdrops of the popups
+            this._wFit(this._wPart(this._wPart(this._h,"ProjectComplete_mc"),"Blur_mc"));
+            this._wFit(this._wPart(this._wPart(this._h,"SuddenEvent_mc"),"Blur_mc"));
+            this._wFit(this._wPart(this._wPart(this._h,"VolumeSelection_mc"),"Blur_mc"));
          }
          while(i < this._h.numChildren)
          {
@@ -920,19 +920,73 @@ package
             {
                continue;
             }
-            if(this._wResearch && c.x < -150)
+            if(this._wFitted.indexOf(c) < 0 && this._wTooLarge(c,host))
             {
-               c.visible = false;
-            }
-            else if(this._wBoard)
-            {
-               this._wClipBar(c);
-            }
-            else if(host.indexOf("PowersMenu") >= 0)
-            {
-               this._wShrink(c);
+               if((c as Sprite) != null && (c as Sprite).numChildren == 1)
+               {
+                  this._wFitted.push(c);
+               }
+               else if(!this._wResearch && !this._wBoard)
+               {
+                  this._wShrink(c);
+               }
             }
          }
+         i = 0;
+         while(i < this._wFitted.length)
+         {
+            this._wFit(this._wFitted[i]);
+            i++;
+         }
+      }
+
+      private function _wTooLarge(param1:DisplayObject, param2:String) : Boolean
+      {
+         var b:Rectangle = param1.getBounds(this._h);
+         if(this._wResearch)
+         {
+            // the sweep behind the header
+            return param1.x < -150;
+         }
+         if(this._wBoard)
+         {
+            // the thin bars that run past both sides
+            return b.height > 0 && b.height < 80 && (b.left < -70 || b.right > 1990);
+         }
+         return param2.indexOf("PowersMenu") >= 0 && (b.width > 2100 || b.height > 1250);
+      }
+
+      // Keeps an animated sprite within the screen (0..1920 x 0..1080 of the menu) by fitting its only child. The sprite itself
+      // must not be moved or scaled: from then on it ignores its timeline, fades included (the data menu's cover never
+      // faded out, no doll and no planet).
+      private function _wFit(param1:DisplayObject) : void
+      {
+         var clip:Sprite = param1 as Sprite;
+         var art:DisplayObject = null;
+         var b:Rectangle = null;
+         var p:Point = null;
+         var q:Point = null;
+         var l:Number = 0;
+         var t:Number = 0;
+         if(clip == null || clip.parent == null || clip.numChildren != 1)
+         {
+            return;
+         }
+         art = clip.getChildAt(0);
+         b = art.getBounds(art);
+         if(b.width <= 0 || b.height <= 0)
+         {
+            return;
+         }
+         // the screen in the sprite's coordinates (which may be mirrored)
+         p = clip.globalToLocal(this._h.localToGlobal(new Point(0,0)));
+         q = clip.globalToLocal(this._h.localToGlobal(new Point(1920,1080)));
+         l = Math.max(b.left,Math.min(p.x,q.x));
+         t = Math.max(b.top,Math.min(p.y,q.y));
+         art.scaleX = Math.max(0,Math.min(b.right,Math.max(p.x,q.x)) - l) / b.width;
+         art.scaleY = Math.max(0,Math.min(b.bottom,Math.max(p.y,q.y)) - t) / b.height;
+         art.x = l - b.left * art.scaleX;
+         art.y = t - b.top * art.scaleY;
       }
 
       private function _wPart(param1:Object, param2:String) : DisplayObject
@@ -947,42 +1001,15 @@ package
          return null;
       }
 
-      // the blurred backdrop of a research popup
-      private function _wClipBlur(param1:String) : void
-      {
-         var pop:DisplayObject = this._wPart(this._h,param1);
-         var blur:DisplayObject = this._wPart(pop,"Blur_mc");
-         if(blur != null && blur.scaleX > 1.02)
-         {
-            blur.scaleX = 1;
-            blur.x = - pop.x;
-         }
-      }
-
-      // the thin bars of the mission board run past both sides
-      private function _wClipBar(param1:DisplayObject) : void
-      {
-         var b:Rectangle = param1.getBounds(this._h);
-         var l:Number = Math.max(0,b.left);
-         var r:Number = Math.min(1920,b.right);
-         if(b.height > 0 && b.height < 80 && (b.left < -70 || b.right > 1990) && r > l)
-         {
-            param1.scaleX *= (r - l) / b.width;
-            param1.x += l - param1.getBounds(this._h).left;
-         }
-      }
-
+      // for a still object with several children
       private function _wShrink(param1:DisplayObject) : void
       {
          var b:Rectangle = param1.getBounds(this._h);
-         if(b.width > 2100 || b.height > 1250)
-         {
-            param1.scaleX *= 1920 / b.width;
-            param1.scaleY *= 1080 / b.height;
-            b = param1.getBounds(this._h);
-            param1.x -= b.left;
-            param1.y -= b.top;
-         }
+         param1.scaleX *= 1920 / b.width;
+         param1.scaleY *= 1080 / b.height;
+         b = param1.getBounds(this._h);
+         param1.x -= b.left;
+         param1.y -= b.top;
       }
 
       private function _wApply() : void
