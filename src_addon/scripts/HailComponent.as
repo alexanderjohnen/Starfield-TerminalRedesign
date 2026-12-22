@@ -111,8 +111,6 @@ package
       // the window layer is up and the menu is shown
       private var _wShown:Boolean = false;
 
-      private var _wSplashClipped:Boolean = false;
-
       private var _wFront:Sprite = null;
 
       private function _wRect(param1:Graphics, param2:uint, param3:Number, param4:Number, param5:Number, param6:Number) : void
@@ -894,14 +892,14 @@ package
          }
          if(this._wGenesis)
          {
-            // its sweep reaches far above and below the screen
+            // its background and foreground sweeps reach past the screen; fit their single children
+            // instead of setting scrollRect (which forces Scaleform stencil masking and crashes on
+            // missing DepthStencil_StencilTestLessEqual DX12 PSOs)
             c = this._wPart(this._h,"SplashScreen_mc");
-            if(c != null && !this._wSplashClipped)
+            if(c != null)
             {
-               this._wSplashClipped = true;
-               c.scrollRect = new Rectangle(- c.x,- c.y,1920,1080);
-               c.x = 0;
-               c.y = 0;
+               this._wFit(this._wPart(c,"BackgroundAnimContainer_mc"));
+               this._wFit(this._wPart(c,"ForegroundAnimContainer_mc"));
             }
             return;
          }
