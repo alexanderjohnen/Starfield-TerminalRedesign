@@ -1,16 +1,11 @@
 package
 {
-   import flash.display.Bitmap;
-   import flash.display.BitmapData;
    import flash.display.Graphics;
-   import flash.display.Loader;
    import flash.display.MovieClip;
    import flash.display.Sprite;
    import flash.events.Event;
-   import flash.events.IOErrorEvent;
    import flash.geom.Matrix;
    import flash.geom.Point;
-   import flash.net.URLRequest;
 
    // ==========================================================================
    // TerminalCover.swf (Terminal-Redesign) - eigene Datei, ueberschreibt nichts.
@@ -19,9 +14,9 @@ package
    // HUDMessagesMenu/CursorMenu nicht vor (sonst nimmt Scaleform die Klasse des Traegers). Die Bridge laedt die
    // Datei zur Laufzeit als Kind in HUDMessagesMenu und CursorMenu (beide liegen
    // ueber dem Datenmenue und werden beim Menue-Wechsel nicht ausgeblendet) und
-   // ruft TerminalCoverPrepare(Bild) / TerminalCoverShow(an).
-   // Gezeichnet wird das Terminal wie im Datenmenue (DataButtonBar): Weltbild-
-   // Rand, Rahmen, leerer Bildschirm - in Bildschirmkoordinaten 1920 x 1080,
+   // ruft TerminalCoverDim(Prozent) / TerminalCoverShow(an).
+   // Gezeichnet wird das Terminal wie im Datenmenue (DataButtonBar): Rahmen und
+   // leerer Bildschirm, aussen bleibt die Welt sichtbar - in Bildschirmkoordinaten 1920 x 1080,
    // egal wo das Traegermenue seine Wurzel hat (die CursorMenu-Wurzel folgt
    // der Maus).
    // ==========================================================================
@@ -44,8 +39,6 @@ package
       private static const W_OY:Number = 92;
 
       private static const W_DY:Number = 18;
-
-      private static const W_NAVY:uint = 660001;
 
       private static const W_SCREEN:uint = 727330;
 
@@ -79,31 +72,11 @@ package
 
       private var _tcCover:Sprite = null;
 
-      private var _tcName:String = "";
-
-      private var _tcReady:Boolean = false;
-
       private var _tcScreen:Sprite = null;
-
-      private var _tcBmp:BitmapData = null;
-
-      private var _tcFullSpr:Sprite = null;
 
       private var _tcSuppress:Boolean = false;
 
-      private var _tcUsed:Boolean = false;
-
       private var _tcOnStage:Boolean = false;
-
-      private var _tcWant:Boolean = false;
-
-      // Test 18.10.: zweiter Lader ueber img:// (Bildregister der Engine, evtl. ohne Wartezeit);
-      // wer zuerst fertig ist, zeichnet. _tcVia fuer das Log.
-      private var _tcLoaderImg:Loader = null;
-
-      private var _tcVia:String = "";
-
-      private var _tcLoader:Loader = null;
 
       public function HailComponent()
       {
@@ -137,51 +110,18 @@ package
          }
       }
 
-      public function TerminalCoverPrepare(param1:String) : void
+      // Bridge: the live world around the tablet is darkened by this many percent
+      public function TerminalCoverDim(param1:Number) : void
       {
+         var g:Graphics = null;
          this._tcBuild();
-         if(param1 == null)
+         g = this._tcCover.graphics;
+         g.clear();
+         if(param1 > 0)
          {
-            param1 = "";
-         }
-         if(param1 == this._tcName)
-         {
-            return;
-         }
-         if(param1 == "")
-         {
-            // kein Bild dieser Sitzung: nie ein altes stehen lassen, Rand in Rahmenfarbe
-            this._tcName = "";
-            this._tcLoader = null;
-            this._tcLoaderImg = null;
-            this._tcReady = false;
-            this._tcLayer.visible = false;
-            this._tcDrawCover(null);
-            return;
-         }
-         this._tcName = param1;
-         this._tcUsed = false;
-         this._tcReady = false;
-         this._tcVia = "";
-         this._tcLoaderImg = new Loader();
-         this._tcLoaderImg.contentLoaderInfo.addEventListener(Event.COMPLETE,this._tcLoaded);
-         try
-         {
-            this._tcLoaderImg.load(new URLRequest("img://textures/interface/" + param1));
-         }
-         catch(e:Error)
-         {
-         }
-         this._tcLoader = new Loader();
-         this._tcLoader.contentLoaderInfo.addEventListener(Event.COMPLETE,this._tcLoaded);
-         this._tcLoader.contentLoaderInfo.addEventListener(IOErrorEvent.IO_ERROR,this._tcFailed);
-         try
-         {
-            this._tcLoader.load(new URLRequest("../textures/interface/" + param1));
-         }
-         catch(e:Error)
-         {
-            this._tcName = "";
+            // in two halves that do not overlap: translucent areas would add up
+            this._wPoly(g,0,param1 / 100,[0,- W_DY,1920,- W_DY,1920,540,W_XR,540,W_XR,W_YT + W_CH,W_XR - W_CH,W_YT,W_XL + W_CH,W_YT,W_XL,W_YT + W_CH,W_XL,540,0,540]);
+            this._wPoly(g,0,param1 / 100,[0,1080 + W_DY,1920,1080 + W_DY,1920,540,W_XR,540,W_XR,W_YB - W_CH,W_XR - W_CH,W_YB,W_XL + W_CH,W_YB,W_XL,W_YB - W_CH,W_XL,540,0,540]);
          }
       }
 
@@ -206,41 +146,7 @@ package
          g.endFill();
       }
 
-      // Bridge: Schiffsmenue (Vollbild, kein Terminal): nur das Weltbild ueber den ganzen Bildschirm,
-      // bis das Menue gezeichnet ist (sonst ~1,7 s Schwarz). Ohne Bild: dunkle Flaeche.
-      public function TerminalCoverFull(param1:Boolean) : void
-      {
-         var m:Matrix = null;
-         var g:Graphics = null;
-         this._tcBuild();
-         if(this._tcFullSpr == null)
-         {
-            this._tcFullSpr = new Sprite();
-            this._tcFullSpr.mouseEnabled = false;
-            this._tcLayer.addChild(this._tcFullSpr);
-         }
-         this._tcFullSpr.visible = param1;
-         if(!param1)
-         {
-            return;
-         }
-         g = this._tcFullSpr.graphics;
-         g.clear();
-         if(this._tcBmp != null)
-         {
-            m = new Matrix();
-            m.scale(1920 / this._tcBmp.width,1080 / this._tcBmp.height);
-            g.beginBitmapFill(this._tcBmp,m,false,true);
-         }
-         else
-         {
-            g.beginFill(0,1);
-         }
-         g.drawRect(0,0,1920,1080);
-         g.endFill();
-      }
-
-      // Bridge: Rahmen-Modus - Rahmen und Fotorand bleiben, der Bildschirm ist durchsichtig (ein Menue, das die
+      // Bridge: Rahmen-Modus - der Rahmen bleibt, der Bildschirm ist durchsichtig (ein Menue, das die
       // Bridge in den Terminalbildschirm gesetzt hat, z. B. das Vanilla-Inventar). TerminalCoverShow(false)
       // setzt den Bildschirm zurueck.
       // Bridge: diese Kopie bleibt aus (das CursorMenu folgt der Maus: die Kopie dort zitterte, solange der
@@ -265,33 +171,11 @@ package
       {
          this._tcBuild();
          this._tcPlace();
-         // Test 18.10.: ist das Bild geladen, bleibt die Schicht fast durchsichtig "an", damit sie
-         // schon gezeichnet ist (gemessen: das Bild kam sonst immer 4 Bilder nach dem Menue-Start)
-         // nach dem ersten Zeigen ganz aus: die fast durchsichtige Schicht lag sonst mit leicht
-         // versetzten Kanten ueber dem Menue (Linien am Rand, gemeldet 18.10.)
-         this._tcWant = param1;
          if(!param1)
          {
             this._tcScreen.visible = true;
          }
-         if(!param1 && this._tcFullSpr != null)
-         {
-            this._tcFullSpr.visible = false;
-         }
-         if(param1 && this._tcName != "" && !this._tcReady)
-         {
-            // Bild noch nicht geladen: nicht mit leerem Navy-Rand zeigen (gemessen 18.10.: die Kopie im
-            // CursorMenu war beim Menue-Start noch nicht fertig, die im HUDMessagesMenu schon - und
-            // das CursorMenu liegt oben). Wird gezeigt, sobald das Bild da ist.
-            this._tcLayer.visible = false;
-            return;
-         }
-         if(param1)
-         {
-            this._tcUsed = true;
-         }
          this._tcLayer.visible = param1 && !this._tcSuppress;
-         this._tcLayer.alpha = 1;
       }
 
       // Bridge: Schicht unter die Wurzel der Buehne legen (CursorMenu): deren Wurzel folgt der Maus und wird vom
@@ -348,45 +232,6 @@ package
          }
       }
 
-      private function _tcLoaded(param1:Event) : void
-      {
-         var viaImg:Boolean = this._tcLoaderImg != null && param1.target == this._tcLoaderImg.contentLoaderInfo;
-         var viaFile:Boolean = this._tcLoader != null && param1.target == this._tcLoader.contentLoaderInfo;
-         if(!viaImg && !viaFile)
-         {
-            return;  // ein inzwischen ueberholtes Bild
-         }
-         if(this._tcReady)
-         {
-            return;  // der andere Lader war schneller
-         }
-         this._tcVia = viaImg ? "img" : "file";
-         var bm:Bitmap = (viaImg ? this._tcLoaderImg.content : this._tcLoader.content) as Bitmap;
-         if(bm != null && bm.bitmapData != null)
-         {
-            this._tcDrawCover(bm.bitmapData);
-            this._tcReady = true;
-            // the full screen picture was asked for before this one was loaded (it was drawn as a black area then)
-            if(this._tcFullSpr != null && this._tcFullSpr.visible)
-            {
-               this.TerminalCoverFull(true);
-            }
-            this._tcPlace();
-            if(this._tcWant)
-            {
-               this._tcUsed = true;
-               this._tcLayer.alpha = 1;
-               this._tcLayer.visible = !this._tcSuppress;
-            }
-         }
-      }
-
-      private function _tcFailed(param1:Event) : void
-      {
-         this._tcName = "";
-      }
-
-
       private function _tcBuild() : void
       {
          var screen:Sprite = null;
@@ -405,11 +250,10 @@ package
          this._wRect(screen.graphics,W_SCREEN,W_OX,W_OY + W_DY,1480,832);
          this._tcLayer.addChild(screen);
          this._tcScreen = screen;
-         // Weltbild-Rand und Rahmen: wie im Datenmenue um W_DY nach unten versetzt
+         // Abdunklung und Rahmen: wie im Datenmenue um W_DY nach unten versetzt
          this._tcCover = new Sprite();
          this._tcCover.y = W_DY;
          this._tcLayer.addChild(this._tcCover);
-         this._tcDrawCover(null);
          front = new Sprite();
          front.y = W_DY;
          g = front.graphics;
@@ -455,60 +299,6 @@ package
          this._wRect(g,W_RIM,W_OX + 1482,W_OY + 16,3,800);
          this._tcLayer.addChild(front);
          addChildAt(this._tcLayer,0);
-      }
-
-      private function _tcDrawCover(param1:BitmapData) : void
-      {
-         var g:Graphics = this._tcCover.graphics;
-         var m:Matrix = null;
-         var i:int = 0;
-         var tri:Array = [[W_XL,W_YT,1,1],[W_XR,W_YT,-1,1],[W_XL,W_YB,1,-1],[W_XR,W_YB,-1,-1]];
-         var t:Array = null;
-         g.clear();
-         this._tcBmp = param1;
-         if(param1 != null)
-         {
-            m = new Matrix();
-            m.scale(1920 / param1.width,1080 / param1.height);
-            m.ty = -W_DY;
-         }
-         while(i < 5)
-         {
-            if(param1 != null)
-            {
-               g.beginBitmapFill(param1,m,false,true);
-            }
-            else
-            {
-               g.beginFill(W_NAVY,1);
-            }
-            if(i == 0)
-            {
-               g.drawRect(0,-W_DY,1920,W_YT + 4 + W_DY);
-               g.drawRect(0,W_YB - 4,1920,1080 - W_YB + 4 + W_DY);
-            }
-            else
-            {
-               t = tri[i - 1];
-               g.moveTo(t[0],t[1]);
-               g.lineTo(t[0] + t[2] * W_CH,t[1]);
-               g.lineTo(t[0],t[1] + t[3] * W_CH);
-               g.lineTo(t[0],t[1]);
-            }
-            g.endFill();
-            i++;
-         }
-         if(param1 != null)
-         {
-            g.beginBitmapFill(param1,m,false,true);
-         }
-         else
-         {
-            g.beginFill(W_NAVY,1);
-         }
-         g.drawRect(0,W_YT + 4,W_XL + 4,W_YB - W_YT - 8);
-         g.drawRect(W_XR - 4,W_YT + 4,1920 - W_XR + 4,W_YB - W_YT - 8);
-         g.endFill();
       }
 
       private function _wRect(param1:Graphics, param2:uint, param3:Number, param4:Number, param5:Number, param6:Number) : void

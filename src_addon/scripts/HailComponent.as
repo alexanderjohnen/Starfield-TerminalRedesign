@@ -1,20 +1,14 @@
 package
 {
    import Shared.AS3.Data.BSUIDataManager;
-   import flash.display.Bitmap;
-   import flash.display.BitmapData;
    import flash.display.DisplayObject;
    import flash.display.Graphics;
-   import flash.display.Loader;
    import flash.display.MovieClip;
    import flash.display.Sprite;
    import flash.events.Event;
    import flash.events.MouseEvent;
-   import flash.events.IOErrorEvent;
-   import flash.geom.Matrix;
    import flash.geom.Rectangle;
    import flash.geom.Point;
-   import flash.net.URLRequest;
    import flash.utils.getQualifiedClassName;
 
    // ==========================================================================
@@ -22,7 +16,7 @@ package
    // Huelle wie terminalcover.swf (Kopie von hailcomponent.swf, FFDec legt keine neuen Klassen an).
    // Die Bridge laedt sie als Kind in das Menue (Datenmenue, Missionen, Powers); die Fensterschicht, die
    // frueher der Traeger (ButtonBar_mc) in der Vanilla-SWF trug, laeuft jetzt hier. Die Bridge-Funktionen
-   // (TerminalBridgeBg/Log/Quick) haengen weiter an ButtonBar_mc des Menues.
+   // (TerminalBridgeDim/Log/Quick) haengen weiter an ButtonBar_mc des Menues.
    // ==========================================================================
    [Embed(source="/_assets/assets.swf", symbol="symbol14")]
    public dynamic class HailComponent extends MovieClip
@@ -114,12 +108,8 @@ package
       // von _wQuickHide versteckt (nur was sichtbar war), fuer die Rueckkehr ins Datenmenue
       private var _wQuickHidden:Array = [];
 
-      private var _wBgN:int = 0;
-
-      private var _wBgState:int = 0;
-
-      private var _wBgLoader:Loader = null;
-      private var _wBgName:String = "";
+      // the window layer is up and the menu is shown
+      private var _wShown:Boolean = false;
 
       private var _wFront:Sprite = null;
 
@@ -251,13 +241,10 @@ package
          this._wBack = new Sprite();
          this._wFront = new Sprite();
          this._wCover = new Sprite();
-         g = this._wBack.graphics;
          if(this._wWorld)
          {
-            // Welt-Terminal: Navy hinter dem Inhalt, das Weltbild kommt darueber (_wBgLoaded)
-            g.beginFill(W_NAVY,1);
-            g.drawRect(-1000,0,3920,1080);
-            g.endFill();
+            // Welt-Terminal: Navy hinter dem Inhalt, nur im Bildschirm des Tablets
+            this._wRect(this._wBack.graphics,W_NAVY,W_BX0,W_BY0,W_BX1 - W_BX0,W_BY1 - W_BY0);
          }
          g = this._wFront.graphics;
          this._wPoly(g,W_BODY,1,[W_XL + W_CH,W_YT,W_XR - W_CH,W_YT,W_XR,W_YT + W_CH,W_XR,W_OY,W_XL,W_OY,W_XL,W_YT + W_CH]);
@@ -302,50 +289,26 @@ package
          this._wRect(g,W_RIM,W_OX + 1482,W_OY + 16,3,800);
          _h.addChildAt(this._wBack,0);
          _h.addChild(this._wCover);
-         this._wDrawCover(null);
+         this._wDrawDim();
          _h.addChild(this._wFront);
          this._wApply();
          addEventListener(Event.ENTER_FRAME,this._wFrame);
       }
 
-      // World picture around the frame, drawn as four overlapping rectangles. Every seam lies under the opaque frame
-      // body (the hole is the opening plus 4 px of frame body on every side), so no anti-aliased hairline is visible.
-      private function _wDrawCover(param1:BitmapData) : void
+      // The live world is around the tablet, so nothing is painted there except the optional darkening - in two halves that do
+      // not overlap: translucent areas would add up.
+      private function _wDrawDim() : void
       {
          var g:Graphics = this._wCover.graphics;
-         var m:Matrix = null;
-         var r:Array = null;
-         var i:int = 0;
-         var xl:Number = W_OX - 4;
-         var xr:Number = W_OX + 1480 + 4;
-         var yt:Number = W_OY - 4;
-         var yb:Number = W_OY + 832 + 4;
+         var a:Number = this._br.TerminalBridgeDim != null ? Number(this._br.TerminalBridgeDim()) / 100 : 0;
+         var x0:Number = this._wWx0();
+         var x1:Number = this._wWx1();
          var y0:Number = - W_DY;
          var y1:Number = 1080 + W_DY;
-         var wx0:Number = this._wWx0();
-         var wx1:Number = this._wWx1();
-         g.clear();
-         if(param1 != null)
+         if(a > 0)
          {
-            m = new Matrix();
-            m.scale((wx1 - wx0) / param1.width,1080 / param1.height);
-            m.tx = wx0;
-            m.ty = -W_DY;
-         }
-         r = [[wx0,y0,wx1 - wx0,yt - y0],[wx0,yb,wx1 - wx0,y1 - yb],[wx0,y0,xl - wx0,y1 - y0],[xr,y0,wx1 - xr,y1 - y0]];
-         while(i < 4)
-         {
-            if(param1 != null)
-            {
-               g.beginBitmapFill(param1,m,false,true);
-            }
-            else
-            {
-               g.beginFill(W_NAVY,1);
-            }
-            g.drawRect(r[i][0],r[i][1],r[i][2],r[i][3]);
-            g.endFill();
-            i++;
+            this._wPoly(g,0,a,[x0,y0,x1,y0,x1,540,W_XR,540,W_XR,W_YT + W_CH,W_XR - W_CH,W_YT,W_XL + W_CH,W_YT,W_XL,W_YT + W_CH,W_XL,540,x0,540]);
+            this._wPoly(g,0,a,[x0,y1,x1,y1,x1,540,W_XR,540,W_XR,W_YB - W_CH,W_XR - W_CH,W_YB,W_XL + W_CH,W_YB,W_XL,W_YB - W_CH,W_XL,540,x0,540]);
          }
       }
 
@@ -356,27 +319,12 @@ package
 
       private function _wCloseTick() : void
       {
-         var k:Number = 0;
-         var i:int = 0;
          if(this._wCloseN < 0)
          {
             return;
          }
          ++this._wCloseN;
-         if(this._wCloseN >= 14)
-         {
-            i = 0;
-            while(i < _h.numChildren)
-            {
-               if(_h.getChildAt(i) != this._wBack)
-               {
-                  _h.getChildAt(i).visible = false;
-               }
-               i++;
-            }
-         }
-         k = Math.max(0,Math.min(1,(this._wCloseN - 12) / 8));
-         this._wBack.alpha = 1 - k;
+         this._h.alpha = 1 - Math.max(0,Math.min(1,(this._wCloseN - 8) / 10));
       }
 
       private function _wFrame(param1:Event) : void
@@ -391,7 +339,10 @@ package
             k++;
          }
          this._wApply();
-         this._wBgTick();
+         if(!this._wShown)
+         {
+            this._wShow();
+         }
          if(this._wCloseDefer > 0)
          {
             this._wCloseDefer = 0;
@@ -494,11 +445,9 @@ package
       // ---- Forschungsmenue ----
       private var _wResearch:Boolean = false;
 
-      // Die 3D-Vorschau wird HINTER dem Film gezeichnet: das Weltbild braucht dort eine Aussparung. Masken wirken in
+      // Die 3D-Vorschau wird HINTER dem Film gezeichnet: der Hintergrund braucht dort eine Aussparung. Masken wirken in
       // dieser Scaleform-Version nicht, also Fuellung in vier Rechtecken um das Fenster. Kategorieseite = Vanilla
       // blendet Background_mc genau dort aus (categoryPageState ENTER/EXIT).
-      private var _wBackBmp:BitmapData = null;
-
       private var _wHoleKey:String = "?";
 
       // 3D-Fenster: visible und Farbe 0 ignoriert die Engine (Videos 21-19-02 grau, 21-51-26 dunkel). Ausgeblendet
@@ -511,7 +460,7 @@ package
       private function _wModelTick() : void
       {
          var bg:DisplayObject = null;
-         if(this._wModelState != 0 || this._wBgState != 2)
+         if(this._wModelState != 0 || !this._wShown)
          {
             return;
          }
@@ -532,36 +481,13 @@ package
 
       private static const W_RES_FADE:int = 8;
 
-      private var _wFadeTop:Sprite = null;
-
       // 1 = the data menu's close report goes out in the next frame (previews hidden first)
       private var _wCloseDefer:int = 0;
 
-      // Schliessen: das Weltbild obenauf einblenden (alpha der Huelle zeigt Ebenen einzeln: Kasten, Linie ueber dem Rahmen)
+      // Schliessen: das ganze Terminal ausblenden, die Welt dahinter bleibt
       private function _wFadeStep(param1:int) : void
       {
-         var m:Matrix = null;
-         if(this._wFadeTop == null && this._wBackBmp != null)
-         {
-            m = new Matrix();
-            m.scale((this._wWx1() - this._wWx0()) / this._wBackBmp.width,1080 / this._wBackBmp.height);
-            m.tx = this._wWx0();
-            this._wFadeTop = new Sprite();
-            this._wFadeTop.mouseEnabled = false;
-            this._wFadeTop.graphics.beginBitmapFill(this._wBackBmp,m,false,true);
-            this._wFadeTop.graphics.drawRect(this._wWx0(),0,this._wWx1() - this._wWx0(),1080);
-            this._wFadeTop.graphics.endFill();
-            this._h.addChild(this._wFadeTop);
-            this._wApply();
-         }
-         if(this._wFadeTop != null)
-         {
-            this._wFadeTop.alpha = Math.min(1,param1 / W_RES_FADE);
-         }
-         else
-         {
-            this._h.alpha = Math.max(0,1 - param1 / W_RES_FADE);
-         }
+         this._h.alpha = Math.max(0,1 - param1 / W_RES_FADE);
       }
 
       // -1 = offen, 0..W_RES_FADE = Ausblenden laeuft, > W_RES_FADE = Ereignis weitergegeben
@@ -572,9 +498,6 @@ package
       private var _wMbFadeN:int = -1;
 
       private static const W_MB_REV_FROM:int = 29;
-
-      // Missionboard-Ausblenden: Bild 1..W_MB_FADE1 Terminal -> Weltbild, danach bis W_RES_FADE Weltbild -> Welt
-      private static const W_MB_FADE1:int = 4;
 
       private static const W_MB_REV_TO:int = 23;
 
@@ -611,34 +534,10 @@ package
             return;
          }
          ++this._wMbFadeN;
-         if(this._wMbFadeN <= W_MB_FADE1)
-         {
-            this._wFadeStep(Math.ceil(this._wMbFadeN * W_RES_FADE / W_MB_FADE1));
-         }
-         else if(this._wFadeTop != null)
-         {
-            if(this._wMbFadeN == W_MB_FADE1 + 1)
-            {
-               // nur noch das Weltbild: Ebenen darunter aus, dann die Huelle ausblenden
-               var i:int = 0;
-               while(i < this._h.numChildren)
-               {
-                  if(this._h.getChildAt(i) != this._wFadeTop)
-                  {
-                     this._h.getChildAt(i).visible = false;
-                  }
-                  i++;
-               }
-            }
-            this._h.alpha = Math.max(0,1 - (this._wMbFadeN - W_MB_FADE1) / (W_RES_FADE - W_MB_FADE1));
-         }
-         else
-         {
-            this._wFadeStep(this._wMbFadeN);
-         }
+         this._wFadeStep(this._wMbFadeN);
          if(this._wMbFadeN > W_RES_FADE)
          {
-            this._wLg("close fade done" + (this._wFadeTop != null ? " (picture)" : " (alpha)"));
+            this._wLg("close fade done");
             this._br.TerminalBridgeFade("done");
          }
       }
@@ -676,7 +575,7 @@ package
          this._wFadeStep(this._wResCloseN);
          if(this._wResCloseN > W_RES_FADE)
          {
-            this._wLg("close fade done" + (this._wFadeTop != null ? " (picture)" : " (alpha)"));
+            this._wLg("close fade done");
             this._h.dispatchEvent(new Event("CloseMenuAnimComplete",true,true));
          }
       }
@@ -719,11 +618,9 @@ package
          }
       }
 
-      // Ultrawide (21:9): left / right edge of the whole screen in the coordinates of _wBack / _wCover (never narrower than 0..1920).
-      // The world picture is a capture of the whole window, so it is stretched over this width instead of 1920.
       // Width of the whole screen in the coordinates of _wBack / _wCover (never narrower than 1920). Ultrawide (Nexus 12.12.):
-      // the stage origin is the left edge of the centred 16:9 movie, not of the screen - the picture drawn from 0 sat half the
-      // extra width too far right. So the width is measured and laid symmetrically around the layout centre (x 960).
+      // the stage origin is the left edge of the centred 16:9 movie, not of the screen. So the width is measured and laid
+      // symmetrically around the layout centre (x 960).
       private function _wWw() : Number
       {
          var a:Point = null;
@@ -753,19 +650,14 @@ package
          return 960 + this._wWw() / 2;
       }
 
-      private function _wBackRect(param1:Graphics, param2:Matrix, param3:Number, param4:Number, param5:Number, param6:Number) : void
-      {
-         if(this._wBackBmp != null)
-         {
-            param1.beginBitmapFill(this._wBackBmp,param2,false,true);
-         }
-         else
-         {
-            param1.beginFill(W_NAVY,1);
-         }
-         param1.drawRect(param3,param4,param5,param6);
-         param1.endFill();
-      }
+      // The area behind the content: the screen of the tablet plus 4 px, the seam lies under the opaque frame body
+      private static const W_BX0:Number = 216;
+
+      private static const W_BY0:Number = 106;
+
+      private static const W_BX1:Number = 1704;
+
+      private static const W_BY1:Number = 946;
 
       private function _wHoleTick() : void
       {
@@ -773,7 +665,6 @@ package
          var bg:DisplayObject = null;
          var r:Rectangle = null;
          var g:Graphics = null;
-         var m:Matrix = null;
          var l:Number = 0;
          var t:Number = 0;
          var w:Number = 0;
@@ -795,10 +686,10 @@ package
          if(this._wCloseN < 0 && this._wResCloseN < 0 && mc != null && mc.visible && bg != null && !bg.visible)
          {
             r = mc.getBounds(this._wBack);
-            l = Math.floor(r.left);
-            t = Math.floor(r.top);
-            w = Math.ceil(r.right);
-            b = Math.ceil(r.bottom);
+            l = Math.max(W_BX0,Math.min(W_BX1,Math.floor(r.left)));
+            t = Math.max(W_BY0,Math.min(W_BY1,Math.floor(r.top)));
+            w = Math.max(W_BX0,Math.min(W_BX1,Math.ceil(r.right)));
+            b = Math.max(W_BY0,Math.min(W_BY1,Math.ceil(r.bottom)));
             key = l + "," + t + "," + w + "," + b;
          }
          if(key == this._wHoleKey)
@@ -809,23 +700,15 @@ package
          this._wLg("hole " + (key == "" ? "off" : key));
          g = this._wBack.graphics;
          g.clear();
-         var wx0:Number = this._wWx0();
-         var wx1:Number = this._wWx1();
-         if(this._wBackBmp != null)
-         {
-            m = new Matrix();
-            m.scale((wx1 - wx0) / this._wBackBmp.width,1080 / this._wBackBmp.height);
-            m.tx = wx0;
-         }
          if(key == "")
          {
-            this._wBackRect(g,m,wx0,0,wx1 - wx0,1080);
+            this._wRect(g,W_NAVY,W_BX0,W_BY0,W_BX1 - W_BX0,W_BY1 - W_BY0);
             return;
          }
-         this._wBackRect(g,m,wx0,0,wx1 - wx0,t);
-         this._wBackRect(g,m,wx0,b,wx1 - wx0,1080 - b);
-         this._wBackRect(g,m,wx0,t,l - wx0,b - t);
-         this._wBackRect(g,m,w,t,wx1 - w,b - t);
+         this._wRect(g,W_NAVY,W_BX0,W_BY0,W_BX1 - W_BX0,t - W_BY0);
+         this._wRect(g,W_NAVY,W_BX0,b,W_BX1 - W_BX0,W_BY1 - b);
+         this._wRect(g,W_NAVY,W_BX0,t,l - W_BX0,b - t);
+         this._wRect(g,W_NAVY,w,t,W_BX1 - w,b - t);
       }
 
       // Lange Liste im Research Tree (nur senkrechter Baum; _lrg ist waagerecht): Zeilen flacher, damit sie im Rahmen
@@ -933,14 +816,15 @@ package
          param1.y += cy - (r.y + r.height / 2);
       }
 
-      private function _wBgDone() : void
+      // the bridge takes the cover away on the log line "DM done"
+      private function _wShow() : void
       {
-         this._wLg("done n=" + this._wBgN + " from st=" + this._wBgState);
-         if(!this._wTransient && this._wBlack != null && this._wBlack.parent != null)
+         this._wLg("done");
+         if(!this._wTransient && this._wWait != null && this._wWait.parent != null)
          {
-            this._wBlack.parent.removeChild(this._wBlack);
+            this._wWait.parent.removeChild(this._wWait);
          }
-         this._wBgState = 2;
+         this._wShown = true;
          _h.alpha = 1;
          if(this._wQuick != "" && !this._wQuickDone)
          {
@@ -972,7 +856,7 @@ package
          }
       }
 
-      // Schnelltaste: nur Rahmen und Weltbild zeigen, der Inhalt des Datenmenues bleibt unsichtbar
+      // Schnelltaste: nur den Rahmen zeigen, der Inhalt des Datenmenues bleibt unsichtbar
       private function _wQuickHide() : void
       {
          var i:int = 0;
@@ -990,97 +874,140 @@ package
          this._wHolders(false);
       }
 
-      private function _wBgTick() : void
+      // sprites with a single still child that is kept within the screen, see _wFit
+      private var _wFitted:Array = [];
+
+      // The vanilla menus have artwork larger than the screen of the tablet. It
+      // would lie over the live world, so it is cut or shrunk here.
+      private function _wClipArt() : void
       {
-         var r:String = null;
-         if(this._wBgN < 48 && this._wBgN % 4 == 0)
+         var host:String = getQualifiedClassName(this._h);
+         var c:DisplayObject = null;
+         var i:int = 0;
+         if(host.indexOf("DataMenu") >= 0)
          {
-            this._wLg("n=" + this._wBgN + " st=" + this._wBgState + " a=" + _h.alpha + " fn=" + (this._br.TerminalBridgeBg != null) + " lbl=" + _h.currentLabel + " cov=" + (this._wCover != null && this._wCover.visible));
-         }
-         this._wBgN += 0;
-         if(this._wBgState >= 2)
-         {
+            // slides in wider than the screen, then fades out and uncovers the 3D previews (doll, planet, ship)
+            this._wFit(this._wPart(this._h,"Animated3DReveal_mc"));
             return;
          }
-         ++this._wBgN;
-         if(this._wBgState == 1)
+         if(this._wGenesis)
          {
-            if(this._wBgN > 120)
+            // its background and foreground sweeps reach past the screen; fit their single children
+            // instead of setting scrollRect (which forces Scaleform stencil masking and crashes on
+            // missing DepthStencil_StencilTestLessEqual DX12 PSOs)
+            c = this._wPart(this._h,"SplashScreen_mc");
+            if(c != null)
             {
-               this._wLg("bg load timeout " + this._wBgName);
-               this._wBgDone();
+               this._wFit(this._wPart(c,"BackgroundAnimContainer_mc"));
+               this._wFit(this._wPart(c,"ForegroundAnimContainer_mc"));
             }
             return;
          }
-         if(this._br.TerminalBridgeBg == null)
+         if(this._wResearch)
          {
-            if(this._wBgN > 30)
-            {
-               this._wBgDone();
-            }
-            return;
+            // the blurred backdrops of the popups
+            this._wFit(this._wPart(this._wPart(this._h,"ProjectComplete_mc"),"Blur_mc"));
+            this._wFit(this._wPart(this._wPart(this._h,"SuddenEvent_mc"),"Blur_mc"));
+            this._wFit(this._wPart(this._wPart(this._h,"VolumeSelection_mc"),"Blur_mc"));
          }
-         r = String(this._br.TerminalBridgeBg());
-         if(r == "pending")
+         while(i < this._h.numChildren)
          {
-            if(this._wWorld)
+            c = this._h.getChildAt(i);
+            i++;
+            if(c == this._wBack || c == this._wCover || c == this._wFront || c == this || c == this._wWait)
             {
-               _h.alpha = 0;
+               continue;
             }
-            if(this._wBgN > 120)
+            if(this._wFitted.indexOf(c) < 0 && this._wTooLarge(c,host))
             {
-               this._wBgDone();
+               if((c as Sprite) != null && (c as Sprite).numChildren == 1)
+               {
+                  this._wFitted.push(c);
+               }
+               else if(!this._wResearch && !this._wBoard)
+               {
+                  this._wShrink(c);
+               }
             }
-            return;
          }
-         if(r == "" || r == "null" || r == "undefined")
+         i = 0;
+         while(i < this._wFitted.length)
          {
-            this._wBgDone();
-            return;
+            this._wFit(this._wFitted[i]);
+            i++;
          }
-         this._wBgState = 1;
-         
-         this._wBgName = r;
-         this._wBgLoader = new Loader();
-         this._wBgLoader.contentLoaderInfo.addEventListener(Event.COMPLETE,this._wBgLoaded);
-         this._wBgLoader.contentLoaderInfo.addEventListener(IOErrorEvent.IO_ERROR,this._wBgFailed);
-         this._wBgLoader.load(new URLRequest("../textures/interface/" + r));
       }
 
-      private function _wBgFailed(param1:Event) : void
+      private function _wTooLarge(param1:DisplayObject, param2:String) : Boolean
       {
-         var ie:IOErrorEvent = param1 as IOErrorEvent;
-         this._wLg("bg load failed " + this._wBgName + " " + (ie != null ? ie.text : ""));
-         this._wBgDone();
+         var b:Rectangle = param1.getBounds(this._h);
+         if(this._wResearch)
+         {
+            // the sweep behind the header
+            return param1.x < -150;
+         }
+         if(this._wBoard)
+         {
+            // the thin bars that run past both sides
+            return b.height > 0 && b.height < 80 && (b.left < -70 || b.right > 1990);
+         }
+         return param2.indexOf("PowersMenu") >= 0 && (b.width > 2100 || b.height > 1250);
       }
 
-      private function _wBgLoaded(param1:Event) : void
+      // Keeps an animated sprite within the screen (0..1920 x 0..1080 of the menu) by fitting its only child. The sprite itself
+      // must not be moved or scaled: from then on it ignores its timeline, fades included (the data menu's cover never
+      // faded out, no doll and no planet).
+      private function _wFit(param1:DisplayObject) : void
       {
-         var ld:Loader = this._wBgLoader;
-         ld.x = this._wWx0();
-         ld.width = this._wWx1() - this._wWx0();
-         ld.height = 1080;
-         var bm:Bitmap = ld.content as Bitmap;
-         // nur Groesse loggen: getPixel auf dem geladenen DDS wirft in Scaleform (13.12.: _wBgDone kam nie, 4 s schwarz)
-         this._wLg("bg loaded " + this._wBgName + " " + (bm != null && bm.bitmapData != null ? bm.bitmapData.width + "x" + bm.bitmapData.height : "no bitmap"));
-         if(this._wResearch && bm != null && bm.bitmapData != null)
+         var clip:Sprite = param1 as Sprite;
+         var art:DisplayObject = null;
+         var b:Rectangle = null;
+         var p:Point = null;
+         var q:Point = null;
+         var l:Number = 0;
+         var t:Number = 0;
+         if(clip == null || clip.parent == null || clip.numChildren != 1)
          {
-            this._wBackBmp = bm.bitmapData;
-            this._wHoleKey = "?";
+            return;
          }
-         else if(this._wWorld)
+         art = clip.getChildAt(0);
+         b = art.getBounds(art);
+         if(b.width <= 0 || b.height <= 0)
          {
-            this._wBack.addChild(ld);
-            if(bm != null && bm.bitmapData != null)
-            {
-               this._wBackBmp = bm.bitmapData;
-            }
+            return;
          }
-         if(bm != null && bm.bitmapData != null)
+         // the screen in the sprite's coordinates (which may be mirrored)
+         p = clip.globalToLocal(this._h.localToGlobal(new Point(0,0)));
+         q = clip.globalToLocal(this._h.localToGlobal(new Point(1920,1080)));
+         l = Math.max(b.left,Math.min(p.x,q.x));
+         t = Math.max(b.top,Math.min(p.y,q.y));
+         art.scaleX = Math.max(0,Math.min(b.right,Math.max(p.x,q.x)) - l) / b.width;
+         art.scaleY = Math.max(0,Math.min(b.bottom,Math.max(p.y,q.y)) - t) / b.height;
+         art.x = l - b.left * art.scaleX;
+         art.y = t - b.top * art.scaleY;
+      }
+
+      private function _wPart(param1:Object, param2:String) : DisplayObject
+      {
+         try
          {
-            this._wDrawCover(bm.bitmapData);
+            return param1[param2] as DisplayObject;
          }
-         this._wBgDone();
+         catch(e:Error)
+         {
+         }
+         return null;
+      }
+
+      // for a still object with several children
+      private function _wShrink(param1:DisplayObject) : void
+      {
+         var b:Rectangle = param1.getBounds(this._h);
+         param1.scaleX *= 1920 / b.width;
+         param1.scaleY *= 1080 / b.height;
+         b = param1.getBounds(this._h);
+         param1.x -= b.left;
+         param1.y -= b.top;
       }
 
       private function _wApply() : void
@@ -1104,28 +1031,20 @@ package
          this._wFront.scaleY = inv;
          this._wFront.x = - cx * inv;
          this._wFront.y = - cy * inv;
+         this._wClipArt();
          _h.setChildIndex(this._wBack,0);
          _h.setChildIndex(this._wCover,_h.numChildren - 1);
          _h.setChildIndex(this._wFront,_h.numChildren - 1);
-         if(this._wBlack != null && this._wBlack.parent == this._h)
+         if(this._wWait != null && this._wWait.parent == this._h)
          {
-            this._h.setChildIndex(this._wBlack,this._h.numChildren - 1);
-         }
-         if(this._wFadeTop != null && this._wFadeTop.parent == this._h)
-         {
-            this._wFadeTop.scaleX = inv;
-            this._wFadeTop.scaleY = inv;
-            this._wFadeTop.x = this._wBack.x;
-            this._wFadeTop.y = this._wBack.y;
-            this._h.setChildIndex(this._wFadeTop,this._h.numChildren - 1);
+            this._h.setChildIndex(this._wWait,this._h.numChildren - 1);
          }
       }
 
-
       private var _h:MovieClip = null;
 
-      // Terminal aus der Welt (MissionBoard): ohne Datenmenue davor; bis zum Weltbild alpha 0 (die Welt bleibt
-      // sichtbar), Weltbild auch hinter dem Inhalt, keine Datenmenue-Labels
+      // Terminal aus der Welt (MissionBoard): ohne Datenmenue davor; eigener
+      // Hintergrund hinter dem Inhalt, keine Datenmenue-Labels
       private var _wWorld:Boolean = false;
 
       // ButtonBar_mc des Menues: dort haengt die Bridge ihre Funktionen ein
@@ -1177,10 +1096,10 @@ package
          }
       }
 
-      private var _wBlack:Sprite = null;
+      private var _wWait:Sprite = null;
 
       // Schnelltaste (F2/F4...): das Datenmenue ist nur Durchgangsstation, es startet gleich im
-      // Zustand CloseShortAnimFast. Dann bleibt es unter dem schwarzen Deckel.
+      // Zustand CloseShortAnimFast. Dann bleibt es unsichtbar.
       private var _wTransient:Boolean = false;
 
       // Messzeilen: Zeitleisten-Label der Menue-Wurzel; beim Schliessen alle Kinder auflisten
@@ -1408,12 +1327,12 @@ package
             return;
          }
          removeEventListener(Event.ENTER_FRAME,this._wHookFrame);
-         // schwarzer Deckel, den die Bridge beim Filmstart in das Menue gelegt hat: gehoert jetzt uns (kommt weg, wenn fertig).
+         // Merker (leeres Sprite), den die Bridge beim Filmstart in das Menue gelegt hat: gehoert jetzt uns (kommt weg, wenn fertig).
          // Umbenannt = die Bridge weiss, dass das Addon da ist (ihre Zeitgrenze entfaellt)
-         this._wBlack = this._h.getChildByName("TerminalAddonBlack") as Sprite;
-         if(this._wBlack != null)
+         this._wWait = this._h.getChildByName("TerminalAddonWait") as Sprite;
+         if(this._wWait != null)
          {
-            this._wBlack.name = "TerminalAddonBlackOwned";
+            this._wWait.name = "TerminalAddonWaitOwned";
          }
          this._wResearch = getQualifiedClassName(this._h).indexOf("ResearchMenu") >= 0;
          this._wBoard = getQualifiedClassName(this._h).indexOf("MissionBoard") >= 0;
@@ -1449,7 +1368,7 @@ package
             addEventListener(Event.ENTER_FRAME,this._wTransientTick);
             return;
          }
-         this._wLg("host=" + getQualifiedClassName(this._h) + " frame=" + this._h.currentFrame + " lbl=" + this._h.currentLabel + " a=" + this._h.alpha + " fn=" + (this._br.TerminalBridgeBg != null));
+         this._wLg("host=" + getQualifiedClassName(this._h) + " frame=" + this._h.currentFrame + " lbl=" + this._h.currentLabel + " a=" + this._h.alpha + " fn=" + (this._br.TerminalBridgeDim != null));
          this._wInit();
          if(this._br.TerminalBridgeQuick != null && getQualifiedClassName(this._h).indexOf("DataMenu") >= 0)
          {

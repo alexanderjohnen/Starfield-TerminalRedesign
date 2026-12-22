@@ -9,7 +9,7 @@ This program is distributed WITHOUT ANY WARRANTY; without even the implied warra
 - `src_cover/scripts/HailComponent.as` – ActionScript 3 of `terminalcover.swf` (cover that hides the black frames between menus).
 - `src/kioskview_layer.as.txt`, `patch_kiosk.py` – the kiosk (terminal list) redesign, applied as a patch.
 - `build_swf.py`, `tools/`, `release/` – build, release assembly, FOMOD.
-- `docs/` – notes on the world picture method (German). `mockup/` – HTML mockups of the kiosk layouts.
+- `docs/` – how the live world behind the terminal works. `mockup/` – HTML mockups of the kiosk layouts.
 
 ## What is NOT in here
 No Bethesda files and no decompiled Bethesda code. The kiosk patch needs the game's own

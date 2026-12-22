@@ -1,16 +1,7 @@
 // Terminal Background Bridge - SFSE companion for the Terminal Redesign.
 //
-// The terminal menu (GenesisTerminalMenu) has no world behind it. When the
-// movie is created the UI is hidden for a moment, the screen is saved as a
-// small DDS (livebg.cpp, same capture as the Skills Menu Bridge) and the
-// UI comes back. The menu SWF asks TerminalBridgeBg() every frame:
-//   ""        no picture (feature off, capture failed) - show the menu as is
-//   "pending" the capture is running - keep the menu invisible
-//   else      file name under Data\textures\interface, to be laid blurred
-//             behind the terminal frame
-
-#include "livebg.h"
-#include <psapi.h>
+// Puts the terminal look into the vanilla menus (terminaladdon.swf, terminalcover.swf) and keeps the
+// game rendering the 3D world behind them ("live world" below).
 
 namespace
 {
@@ -21,15 +12,219 @@ namespace
         return std::filesystem::path(exe).parent_path();
     }
 
-    [[nodiscard]] int IniInt(const wchar_t* section, const wchar_t* key, int def)
+    [[nodiscard]] std::string Trim(std::string s)
     {
-        const auto ini = (GameDir() / L"Data\\SFSE\\Plugins\\TerminalBgBridge.ini").wstring();
-        return static_cast<int>(GetPrivateProfileIntW(section, key, def, ini.c_str()));
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+            s.erase(s.begin());
+        }
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
+            s.pop_back();
+        }
+        return s;
     }
 
-    [[nodiscard]] int IniLive(const wchar_t* key, int def) { return IniInt(L"Live", key, def); }
+    [[nodiscard]] std::string Lower(std::string s)
+    {
+        std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return s;
+    }
 
-    [[nodiscard]] bool Readable(const void* p, std::size_t n) { return p && !IsBadReadPtr(p, n); }
+    [[nodiscard]] std::string WideToAscii(std::wstring_view ws)
+    {
+        std::string out;
+        out.reserve(ws.size());
+        for (const wchar_t c : ws) {
+            out.push_back(static_cast<char>(c));
+        }
+        return out;
+    }
+
+    struct Config
+    {
+        bool                                         movieOnMain{ true };
+        bool                                         heartbeatTask{ false };
+        bool                                         heartbeatBefore{ true };
+        bool                                         delayOpen{ true };
+        bool                                         cursorCover{ true };
+        int                                          cursorCoverMs{ 500 };
+        bool                                         traceUI{ false };
+        int                                          liveDimAlpha{ 0 };
+        bool                                         terminalBg{ true };
+        bool                                         terminalBarter{ true };
+        bool                                         terminalContainer{ true };
+        bool                                         containerCloseTerminal{ true };
+        bool                                         vanillaInTerminal{ true };
+        int                                          fitShiftX{ 25 };
+        int                                          addonTimeoutMs{ 600 };
+        int                                          holdExitBlockMs{ 1500 };
+        int                                          reopenBlockMs{ 300 };
+        bool                                         fadeClose{ true };
+        int                                          fadeCloseMaxMs{ 600 };
+        int                                          closeBlockMs{ 500 };
+        bool                                         kioskTestMode{ true };
+        std::array<int, 6>                           quickKeys{ 0, 112, 113, 114, 115, 130 };
+        int                                          missionsHoldMs{ 0 };
+        int                                          missionsNative{ 0 };
+        std::unordered_set<std::string>              fitMenus;
+        std::unordered_set<std::string>              addonMenus;
+        std::vector<std::string>                     liveWorldMenusRaw;
+        std::unordered_set<std::string>              dbHeaders;
+        std::unordered_map<std::string, std::string> menuColors;
+        std::array<std::uint32_t, 3>                 fitScreenColors{ 0x0A171E, 0x081319, 0x060F14 };
+
+        static Config Load()
+        {
+            Config     cfg;
+            const auto iniW = (GameDir() / L"Data" / L"SFSE" / L"Plugins" / L"TerminalBgBridge.ini").wstring();
+            const auto iniA = (GameDir() / L"Data" / L"SFSE" / L"Plugins" / L"TerminalBgBridge.ini").string();
+
+            const auto readInt = [&](const wchar_t* section, const wchar_t* key, int def) {
+                return static_cast<int>(GetPrivateProfileIntW(section, key, def, iniW.c_str()));
+            };
+            const auto readLive = [&](const wchar_t* key, int def) {
+                return readInt(L"Live", key, def);
+            };
+
+            cfg.movieOnMain = readLive(L"bMovieOnMain", 1) != 0;
+            cfg.heartbeatTask = readLive(L"bHeartbeatTask", 0) != 0;
+            cfg.heartbeatBefore = readLive(L"bHeartbeatBefore", 1) != 0;
+            cfg.delayOpen = readLive(L"bDelayOpen", 1) != 0;
+            cfg.cursorCover = readLive(L"bCursorCover", 1) != 0;
+            cfg.cursorCoverMs = readLive(L"iCursorCoverMs", 500);
+            cfg.traceUI = readLive(L"bTraceUI", 0) != 0;
+            cfg.liveDimAlpha = std::clamp(readLive(L"iLiveDimAlpha", 0), 0, 100);
+            cfg.terminalBg = readLive(L"bTerminalBg", 1) != 0;
+            cfg.terminalBarter = readLive(L"bTerminalBarter", 1) != 0;
+            cfg.terminalContainer = readLive(L"bTerminalContainer", 1) != 0;
+            cfg.containerCloseTerminal = readLive(L"bContainerCloseTerminal", 1) != 0;
+            cfg.vanillaInTerminal = readLive(L"bVanillaInTerminal", 1) != 0;
+            cfg.fitShiftX = readLive(L"iFitShiftX", 25);
+            cfg.addonTimeoutMs = readLive(L"iAddonTimeoutMs", 600);
+            cfg.holdExitBlockMs = readLive(L"iHoldExitBlockMs", 1500);
+            cfg.reopenBlockMs = readLive(L"iReopenBlockMs", 300);
+            cfg.fadeClose = readLive(L"bFadeClose", 1) != 0;
+            cfg.fadeCloseMaxMs = readLive(L"iFadeCloseMaxMs", 600);
+            cfg.closeBlockMs = readLive(L"iCloseBlockMs", 500);
+            cfg.kioskTestMode = readInt(L"Kiosk", L"bTestMode", 1) != 0;
+
+            static constexpr const wchar_t* kKeyNames[6] = { L"", L"iMissions", L"iInventory", L"iShip", L"iSkills", L"iPowers" };
+            static constexpr int            kKeyDefs[6] = { 0, 112, 113, 114, 115, 130 };
+            for (int i = 1; i < 6; ++i) {
+                cfg.quickKeys[i] = readInt(L"Keys", kKeyNames[i], kKeyDefs[i]);
+            }
+            cfg.missionsHoldMs = readInt(L"Keys", L"iMissionsHoldMs", 0);
+            cfg.missionsNative = readInt(L"Keys", L"iMissionsNative", 0);
+
+            {
+                char buf[512]{};
+                GetPrivateProfileStringA("Live", "sFitMenus", "AlmanacMenu,StatusMenu,SkillsMenu", buf, sizeof(buf), iniA.c_str());
+                std::stringstream ss(buf);
+                std::string       item;
+                while (std::getline(ss, item, ',')) {
+                    item = Trim(std::move(item));
+                    if (!item.empty()) {
+                        cfg.fitMenus.insert(std::move(item));
+                    }
+                }
+            }
+            {
+                char buf[512]{};
+                GetPrivateProfileStringA("Live", "sAddonMenus", "", buf, sizeof(buf), iniA.c_str());
+                std::stringstream ss(buf);
+                std::string       item;
+                while (std::getline(ss, item, ';')) {
+                    item = Trim(std::move(item));
+                    if (!item.empty()) {
+                        cfg.addonMenus.insert(std::move(item));
+                    }
+                }
+            }
+            {
+                char buf[1024]{};
+                GetPrivateProfileStringA("Live", "sLiveWorldMenus",
+                    "DataMenu;BSMissionMenu;InventoryMenu;SkillsMenu;StatusMenu;BarterMenu;ContainerMenu;DataSlateMenu",
+                    buf, sizeof(buf), iniA.c_str());
+                std::stringstream ss(buf);
+                std::string       item;
+                while (std::getline(ss, item, ';')) {
+                    item = Trim(std::move(item));
+                    if (!item.empty()) {
+                        cfg.liveWorldMenusRaw.push_back(std::move(item));
+                    }
+                }
+            }
+            {
+                char buf[2048]{};
+                GetPrivateProfileStringA("Database", "Headers", "", buf, sizeof(buf), iniA.c_str());
+                std::stringstream ss(buf);
+                std::string       item;
+                while (std::getline(ss, item, ';')) {
+                    item = Lower(Trim(std::move(item)));
+                    if (!item.empty()) {
+                        cfg.dbHeaders.insert(std::move(item));
+                    }
+                }
+            }
+
+            cfg.menuColors.emplace("bsmissionmenu", "17202F,111722,0D131A");
+            cfg.menuColors.emplace("inventorymenu", "0E1C24,0D1B23,0A1418");
+            cfg.menuColors.emplace("bartermenu", "0E1C24,0D1B23,0A1418");
+            cfg.menuColors.emplace("skillsmenu", "212D34,202A39,0C1219");
+            cfg.menuColors.emplace("powersmenu", "112232,0B1520,060C0F");
+            {
+                std::vector<wchar_t> secBuf(4096);
+                const DWORD          n = GetPrivateProfileSectionW(L"Colors", secBuf.data(), static_cast<DWORD>(secBuf.size()), iniW.c_str());
+                const wchar_t*       p = secBuf.data();
+                const wchar_t*       end = secBuf.data() + n;
+                while (p < end && *p) {
+                    const std::wstring_view entry(p);
+                    p += entry.size() + 1;
+                    const auto eq = entry.find(L'=');
+                    if (eq == std::wstring_view::npos) {
+                        continue;
+                    }
+                    const std::string key = Lower(Trim(WideToAscii(entry.substr(0, eq))));
+                    const std::string val = Trim(WideToAscii(entry.substr(eq + 1)));
+                    if (key == "fitscreen") {
+                        unsigned a = 0, b = 0, c = 0;
+                        if (sscanf_s(val.c_str(), "%x,%x,%x", &a, &b, &c) == 3) {
+                            cfg.fitScreenColors = { a, b, c };
+                        }
+                    } else if (!key.empty() && !val.empty()) {
+                        cfg.menuColors[key] = val;
+                    }
+                }
+            }
+
+            return cfg;
+        }
+    };
+
+    [[nodiscard]] const Config& GetConfig()
+    {
+        static const Config cfg = Config::Load();
+        return cfg;
+    }
+
+    std::atomic_bool g_postDataLoaded{ false };
+    std::atomic_bool g_hasInventoryMod{ false };
+    std::atomic_bool g_hasSkillsMod{ false };
+
+    [[nodiscard]] bool HasInventoryMod()
+    {
+        if (g_postDataLoaded.load(std::memory_order_acquire)) {
+            return g_hasInventoryMod.load(std::memory_order_relaxed);
+        }
+        return GetModuleHandleW(L"InventoryMenuUIOverhaul.dll") != nullptr;
+    }
+
+    [[nodiscard]] bool HasSkillsMod()
+    {
+        if (g_postDataLoaded.load(std::memory_order_acquire)) {
+            return g_hasSkillsMod.load(std::memory_order_relaxed);
+        }
+        return GetModuleHandleW(L"SkillsMenuBridge.dll") != nullptr;
+    }
 
     [[nodiscard]] bool Is(const RE::BSFixedString& n, std::string_view s)
     {
@@ -37,179 +232,499 @@ namespace
         return c && s == c;
     }
 
-    // the game's own window: foreground if it is ours, else the largest
-    // visible top-level window of this process
-    [[nodiscard]] HWND FindGameWindow()
-    {
-        const HWND fg = GetForegroundWindow();
-        DWORD      pid = 0;
-        if (fg) {
-            GetWindowThreadProcessId(fg, &pid);
-            if (pid == GetCurrentProcessId()) {
-                return fg;
-            }
-        }
-        struct Ctx
-        {
-            HWND best = nullptr;
-            long area = 0;
-        } ctx;
-        EnumWindows(
-            [](HWND h, LPARAM l) -> BOOL {
-                auto*  c = reinterpret_cast<Ctx*>(l);
-                DWORD  p = 0;
-                GetWindowThreadProcessId(h, &p);
-                if (p != GetCurrentProcessId() || !IsWindowVisible(h)) {
-                    return TRUE;
-                }
-                RECT r{};
-                GetClientRect(h, &r);
-                const long a = (r.right - r.left) * (r.bottom - r.top);
-                if (a > c->area) {
-                    c->area = a;
-                    c->best = h;
-                }
-                return TRUE;
-            },
-            reinterpret_cast<LPARAM>(&ctx));
-        return ctx.best;
-    }
-
-    std::mutex       g_bgMutex;
-    std::string      g_bgName;  // under Data\textures\interface
-    std::atomic_bool g_bgBusy{ false };
-    std::atomic_bool g_hudBack{ false };
-    // a trader menu show (with data) is held for the world picture, the UI stays hidden until it opens
-    std::atomic_bool g_barterSession{ false };
     // a container menu (a mod's, opened by a terminal option) runs in the terminal screen: the terminal is hidden meanwhile
     std::atomic_bool g_containerTerm{ false };
     // when a sub menu (inventory, skills ...) opened: the same quick key closes it only after iCloseBlockMs
     std::atomic<std::int64_t> g_subOpenMs{ -100000 };
-    std::atomic<std::int64_t> g_barterSinceMs{ 0 };
-    std::atomic_bool g_captureRequest{ false };  // hook/menu event -> Heartbeat: take the picture now
-    std::atomic<std::int64_t> g_capDoneMs{ -100000 };  // steady ms when the last capture finished
-    std::atomic<std::int64_t> g_hudBackSinceMs{ 0 };  // when the Heartbeat first saw g_hudBack
     std::atomic<std::int64_t> g_dataMenuClosedMs{ -100000 };
     std::atomic_bool          g_quickSession{ false };  // see QuickKeyTick
     std::atomic_bool          g_tabDownAtClose{ false };  // Tab was down when the last menu closed
     std::atomic_bool          g_mapOverFrame{ false };  // the map was opened over a scaled menu (database): cover off meanwhile
     std::atomic_bool          g_frameSession{ false };  // a vanilla menu sits in the terminal screen (scaled by us)
     std::atomic<int>          g_quickSub{ 0 };  // quick key: 0 none, else index into kQuickNames
-    std::atomic<std::int64_t> g_quickShipAtMs{ -100000 };  // ship quick key: no cover on the data menu's switch
 
-    // all UI hidden for the capture, like the console's ToggleMenus
-    // (1.16.244, same addresses as the Skills Menu Bridge / Astral Grid
-    // Bridge): UI at [base+0x5fd9b80], shown flag UI +0x53a,
-    // +0x253f810(ui, show) for the menus, +0x2551240([base+0x61e2708], show)
-    // for the 3D scenes
-    bool g_hudHidByUs = false;
+    // ---- live world: the game keeps rendering the 3D world behind the terminal ---------------------
+    // MainSubmitFrame skips the world while a modal menu is up, unless Main+0x44B is set (the engine uses
+    // that flag itself when a game starts and around loading screens). We set it for the duration of the
+    // call only, so the engine's own checks (cell loaded, renderer ready) stay in force. The world terminals
+    // and PowersMenu / AlmanacMenu are not modal: there the SWFs only have to leave the border open.
+    // Both values are written once by InitLiveWorld(), before the hooks are installed.
+    int                      g_liveDim = 0;  // darkens the world around the terminal by this many percent
+    std::vector<std::string> g_liveMenus;    // modal menus that may have the world behind them
 
-    void Hud(bool visible)
+    [[nodiscard]] bool MayShowWorldBehind(std::string_view a_menu)
     {
-        const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-        auto**     uiSlot = reinterpret_cast<char**>(base + 0x5fd9b80);
-        if (!Readable(uiSlot, 8)) {
-            return;
-        }
-        auto* ui = *uiSlot;
-        auto* scenes = *reinterpret_cast<void**>(base + 0x61e2708);
-        if (!ui || !Readable(ui + 0x53a, 1)) {
-            return;
-        }
-        const bool shown = *(ui + 0x53a) != 0;
-        if (visible == shown || (visible && !g_hudHidByUs)) {
-            return;  // never show what the player hid himself
-        }
-        using show_t = void (*)(void*, bool);
-        reinterpret_cast<show_t>(base + 0x253f810)(ui, visible);
-        if (scenes) {
-            reinterpret_cast<show_t>(base + 0x2551240)(scenes, *(ui + 0x53a) != 0);
-        }
-        g_hudHidByUs = !visible;
+        return std::ranges::contains(g_liveMenus, a_menu) && (a_menu != "ContainerMenu" || g_containerTerm.load());
     }
 
-    // A picture is only ever shown in the menu session it was taken for: a world picture from
-    // somewhere else breaks the illusion more than none. Every picture gets a name of its own
-    // (the engine keeps loaded images by file name, a reused name could bring back an old
-    // picture), it is deleted once the player is back in the game, and leftovers of an earlier
-    // session are deleted at the start.
-    void DeleteBgFile(const std::string& a_name)
+    // the test MainSubmitFrame itself uses to skip the world (1.16.244)
+    [[nodiscard]] bool HidesWorld(const RE::IMenu& a_menu)
     {
-        std::error_code ec;
-        std::filesystem::remove(GameDir() / "Data" / "textures" / "interface" / a_name, ec);
-        REX::INFO("terminal bg {} deleted{}", a_name, ec ? " (failed: " + ec.message() + ")" : "");
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(&a_menu);
+        const bool  drawn = bytes[0xCD] != 0;    // both names are ours, CommonLibSF has none
+        const bool  visible = bytes[0xCE] != 0;
+        const bool  modal = (a_menu.flags & (1u << 8)) != 0;
+        return drawn && visible && modal;
     }
 
-    void LoadNewestBg()  // start of the game: no picture yet, clear out old ones
+    // true if modal menus hide the world and all of them sit in the terminal (UI/main thread only)
+    [[nodiscard]] bool ComputeShouldForceWorld()
     {
-        std::error_code ec;
-        const auto      dir = GameDir() / "Data" / "textures" / "interface";
-        std::filesystem::create_directories(dir, ec);  // manual installs may not have it
-        ec.clear();
-        int             n = 0;
-        for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
-            const auto name = e.path().filename().string();
-            if (name.rfind("TerminalBg", 0) == 0 && e.path().extension() == ".dds") {
-                std::error_code rec;
-                std::filesystem::remove(e.path(), rec);
-                n += rec ? 0 : 1;
+        const auto* ui = RE::UI::GetSingleton();
+        if (!ui) {
+            return false;
+        }
+        bool hidden = false;
+        for (const auto& menu : ui->menuArray) {
+            if (!menu || !HidesWorld(*menu)) {
+                continue;
             }
+            if (!MayShowWorldBehind(menu->menuName)) {
+                return false;
+            }
+            hidden = true;
         }
-        REX::INFO("terminal bg: {} old picture(s) removed, none until the first key press", n);
+        return hidden;
     }
 
-    // main thread: the terminal movie was just created
-    void StartCapture()
+    // Cached on the UI/main thread so the BSJobs2 frame-submit worker never walks ui->menuArray unlocked.
+    std::atomic_bool g_shouldForceWorld{ false };
+    std::atomic_bool g_advanceHookInstalled{ false };
+
+    void RefreshShouldForceWorld()
     {
-        if (IniLive(L"bTerminalBg", 1) == 0 || g_bgBusy.exchange(true)) {
-            return;
-        }
-        // the previous picture is gone right away: never show an old one (a failed capture shows
-        // the plain frame colour instead)
-        std::string old;
+        g_shouldForceWorld.store(ComputeShouldForceWorld(), std::memory_order_release);
+    }
+
+    // One call of MainSubmitFrame (ID 99417). Built when installed, not at load: the IDs are only valid for 1.16.244.
+    template <std::uint64_t Function, std::ptrdiff_t Offset, bool IsWorker = false>
+    struct SubmitFrameHook
+    {
+        static void Modified(RE::Main* main)
         {
-            std::lock_guard lock(g_bgMutex);
-            old.swap(g_bgName);
-        }
-        if (!old.empty()) {
-            DeleteBgFile(old);
-        }
-        const HWND game = FindGameWindow();
-        if (!game) {
-            REX::WARN("terminal bg: no game window");
-            g_bgBusy.store(false);
-            return;
-        }
-        Hud(false);
-        static int        counter = 0;
-        const std::string name = std::format("TerminalBg_{:04}.dds", ++counter);
-        const auto        path = GameDir() / "Data" / "textures" / "interface" / name;
-        const int         delay = IniLive(L"iDelay", 40);
-        const auto        shrink = static_cast<std::uint32_t>(IniLive(L"iShrink", 4));
-        std::thread([path, name, game, delay, shrink] {
-            const auto t0 = std::chrono::steady_clock::now();
-            // a couple of frames for the hidden UI to reach the screen
-            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
-            const std::string err = livebg::CaptureToDds(game, path, shrink);
-            const auto        ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-            {
-                std::lock_guard lock(g_bgMutex);
-                if (err.empty()) {
-                    g_bgName = name;
+            bool force = g_shouldForceWorld.load(std::memory_order_acquire);
+            if constexpr (!IsWorker) {
+                if (!g_advanceHookInstalled.load(std::memory_order_acquire)) {
+                    force = ComputeShouldForceWorld();
                 }
             }
-            REX::INFO("terminal bg {} ({} ms)", err.empty() ? name : "failed: " + err, ms);
-            g_capDoneMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-            g_bgBusy.store(false);
-            g_hudBack.store(true);
-        }).detach();
+            if (!main || !force) {
+                Original()(main);
+                return;
+            }
+            auto&                 forceWorld = reinterpret_cast<std::uint8_t*>(main)[0x44B];  // 3 bytes behind isGameMenuPaused
+            const auto            previous = std::exchange(forceWorld, std::uint8_t{ 1 });
+            const REX::TScopeExit restore{ [&] { forceWorld = previous; } };
+            Original()(main);
+        }
+
+        static REL::THook<void(RE::Main*)>& Original()
+        {
+            (void)REL::FHookStore::GetSingleton();
+            static REL::THook<void(RE::Main*)> hook{ REL::EHookStep::None, REL::ID(Function), Offset, &Modified };
+            return hook;
+        }
+    };
+
+    // all or nothing: Init only prepares a hook (and fails if its call site is not a call), Enable writes it
+    template <class... Hooks>
+    [[nodiscard]] bool InstallHooks()
+    {
+        return (Hooks::Original().Init() && ...) && (Hooks::Original().Enable() && ...);
     }
 
-    // The data menu stops rendering the world as it opens, so a picture taken
-    // when its movie is created is black. A key press that opens a menu from
-    // plain gameplay (sPreKeys, virtual key codes) takes the picture first;
-    // OnMovieCreated then reuses it instead of capturing again.
-    std::atomic<std::int64_t> g_preAtMs{ -100000 };
+    [[nodiscard]] bool InstallSubmitFrameHooks()
+    {
+        return InstallHooks<
+            SubmitFrameHook<97717, 0x37, true>,  // the frame's own BSJobs2 worker job
+            SubmitFrameHook<99398, 0xC2>,        // the main thread, if that job did not run
+            SubmitFrameHook<99406, 0x42A>,       // extra frames while Main::Update waits
+            SubmitFrameHook<99406, 0xA11>>();
+    }
+
+    // ---- multi-scene temporal history isolation (1.16.244) -----------------------------------------
+    // With live world active, WORLD_SCENE (fullscreen) and UI Menu3D scenes (PlayerPaperDoll,
+    // PlanetPreview, WeaponPreview, ...) execute sequentially inside the same RenderView and share
+    // one HistoryTable (parentCtx+0x40). TemporalAA_idTech7 dispatches fullscreen compute passes that
+    // overwrite TAAHistoryColor and TAAHistoryData (clearing confidence to 0 outside each viewport),
+    // so Halton subpixel camera jitter bleeds through on Menu3D scenes. Give each secondary scene
+    // handle its own engine-constructed HistoryTable (0x68 bytes, auto-registered for global resets)
+    // from a fixed-cap reusable pool; never call HistoryTable::Dtor mid-session because it erases
+    // from an unlocked engine global HistoryTable* vector iterated during render resets.
+    class SceneHistoryPool
+    {
+    public:
+        static SceneHistoryPool& Get()
+        {
+            // Intentionally immortal: HistoryTable::Dtor touches renderer state and global vectors
+            // that are torn down before DLL_PROCESS_DETACH.
+            static auto* pool = new SceneHistoryPool();
+            return *pool;
+        }
+
+        [[nodiscard]] void* Resolve(void* historyTable, std::uint32_t sceneHandle)
+        {
+            if (!historyTable || (sceneHandle & kSceneIndexMask) == kSceneIndexMask) {
+                return historyTable;
+            }
+
+            const std::uint32_t curFrame = ReadRenderFrame();
+            std::scoped_lock    lock(m_mutex);
+
+            // Nested subgraphs (e.g. UpscaleSubGraph) inside an already-isolated scene pass our
+            // secondary HistoryTable down as parentCtx+0x40; preserve it untouched mid-frame.
+            if (m_ownedTables.contains(historyTable)) {
+                return historyTable;
+            }
+
+            auto& primary = m_primaryByRoot[historyTable];
+            if (!primary.valid || primary.frame != curFrame) {
+                primary.frame = curFrame;
+                primary.sceneHandle = sceneHandle;
+                primary.valid = true;
+                PrunePrimaryLocked(curFrame);
+                return historyTable;
+            }
+
+            if (primary.sceneHandle == sceneHandle) {
+                return historyTable;
+            }
+
+            for (const auto& entry : m_pool) {
+                if (entry->inUse && entry->rootHistory == historyTable && entry->sceneHandle == sceneHandle) {
+                    if (entry->lastFrame != curFrame) {
+                        // Engine frame-end (0x142aa4a8c) clears HistoryTable+0x60 only on the root view's
+                        // table; clear it once per new frame here so a one-frame reset does not stick.
+                        entry->table.bytes[kResetFlagOffset] = std::byte{ 0 };
+                        entry->lastFrame = curFrame;
+                    }
+                    return &entry->table;
+                }
+            }
+
+            // Reuse the oldest idle pooled table instead of destroying/recreating HistoryTables
+            // mid-session (which mutates the engine's unlocked global HistoryTable* vector).
+            SecondaryEntry* reusable = nullptr;
+            std::uint32_t   oldestAge = 0;
+            for (const auto& entry : m_pool) {
+                const auto age = static_cast<std::uint32_t>(curFrame - entry->lastFrame);
+                if (!entry->inUse || (age > kIdleReuseFrames && age >= oldestAge)) {
+                    reusable = entry.get();
+                    oldestAge = entry->inUse ? age : std::numeric_limits<std::uint32_t>::max();
+                }
+            }
+            if (reusable) {
+                reusable->rootHistory = historyTable;
+                reusable->sceneHandle = sceneHandle;
+                reusable->lastFrame = curFrame;
+                reusable->inUse = true;
+                reusable->table.bytes[kResetFlagOffset] = std::byte{ 1 };
+                REX::DEBUG("live world: reused pooled HistoryTable for scene {:#x}", sceneHandle);
+                return &reusable->table;
+            }
+
+            if (m_pool.size() >= kMaxPooledTables) {
+                if (!m_poolCapWarned) {
+                    m_poolCapWarned = true;
+                    REX::WARN("live world: HistoryTable pool cap ({}) reached; falling back to shared table", kMaxPooledTables);
+                }
+                return historyTable;
+            }
+
+            auto entry = std::make_unique<SecondaryEntry>();
+            ConstructHistoryTable(&entry->table);
+            entry->rootHistory = historyTable;
+            entry->sceneHandle = sceneHandle;
+            entry->lastFrame = curFrame;
+            entry->inUse = true;
+            void* tablePtr = &entry->table;
+            m_ownedTables.insert(tablePtr);
+            m_pool.push_back(std::move(entry));
+            REX::DEBUG("live world: created isolated HistoryTable #{} for scene {:#x}", m_pool.size(), sceneHandle);
+            return tablePtr;
+        }
+
+    private:
+        static constexpr std::size_t   kHistoryTableSize = 0x68;
+        static constexpr std::size_t   kResetFlagOffset = 0x60;
+        static constexpr std::uint32_t kSceneIndexMask = 0x00FFFFFFu;
+        static constexpr std::uint32_t kIdleReuseFrames = 16;
+        static constexpr std::uint32_t kPrimaryPruneFrames = 120;
+        static constexpr std::size_t   kMaxPooledTables = 16;
+
+        struct alignas(16) HistoryTableStorage
+        {
+            std::byte bytes[kHistoryTableSize]{};
+        };
+
+        struct PrimaryRecord
+        {
+            std::uint32_t frame{ 0 };
+            std::uint32_t sceneHandle{ 0 };
+            bool          valid{ false };
+        };
+
+        struct SecondaryEntry
+        {
+            HistoryTableStorage table{};
+            void*               rootHistory{ nullptr };
+            std::uint32_t       sceneHandle{ 0 };
+            std::uint32_t       lastFrame{ 0 };
+            bool                inUse{ false };
+        };
+
+        [[nodiscard]] static std::uint32_t ReadRenderFrame() noexcept
+        {
+            static const REL::Relocation<const std::uint32_t*> renderFrame{ REL::ID(883900) };
+            return *renderFrame;
+        }
+
+        static void ConstructHistoryTable(void* storage)
+        {
+            using CtorFn = void* (*)(void*);
+            static const REL::Relocation<CtorFn> ctor{ REL::ID(143913) };
+            ctor(storage);
+        }
+
+        void PrunePrimaryLocked(std::uint32_t curFrame)
+        {
+            if (m_hasPruneFrame && m_lastPruneFrame == curFrame) {
+                return;
+            }
+            m_lastPruneFrame = curFrame;
+            m_hasPruneFrame = true;
+
+            for (auto it = m_primaryByRoot.begin(); it != m_primaryByRoot.end();) {
+                if (static_cast<std::uint32_t>(curFrame - it->second.frame) > kPrimaryPruneFrames) {
+                    it = m_primaryByRoot.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+
+        std::mutex                                   m_mutex;
+        std::unordered_map<void*, PrimaryRecord>     m_primaryByRoot;
+        std::vector<std::unique_ptr<SecondaryEntry>> m_pool;
+        std::unordered_set<void*>                    m_ownedTables;
+        std::uint32_t                                m_lastPruneFrame{ 0 };
+        bool                                         m_hasPruneFrame{ false };
+        bool                                         m_poolCapWarned{ false };
+    };
+
+    // Call to ChildCtxCtor (ID 144663) inside RenderViewSubGraph::CreateChildCtx (ID 144566 + 0xE8).
+    struct SceneHistoryHook
+    {
+        using Fn = void*(void*, std::uint32_t, std::uint32_t, void*, void*);
+
+        static void* Modified(void* parentCtx, std::uint32_t viewHandle, std::uint32_t sceneHandle, void* resHandle, void* historyTable)
+        {
+            void* isolated = historyTable;
+            try {
+                isolated = SceneHistoryPool::Get().Resolve(historyTable, sceneHandle);
+            } catch (const std::exception& e) {
+                static bool logged = false;
+                if (!logged) {
+                    logged = true;
+                    REX::ERROR("live world: failed to isolate HistoryTable for scene {:#x}: {}", sceneHandle, e.what());
+                }
+            }
+            return Original()(parentCtx, viewHandle, sceneHandle, resHandle, isolated);
+        }
+
+        static REL::THook<Fn>& Original()
+        {
+            (void)REL::FHookStore::GetSingleton();
+            static REL::THook<Fn> hook{ REL::EHookStep::None, REL::ID(144566), 0xE8, &Modified };
+            return hook;
+        }
+    };
+
+    // Call to CollectMenu3DScenes (ID 130444) inside Main_SubmitView (ID 54144 + 0x157).
+    // When a UI Menu3D scene renders alongside the live world (sceneList grows from >=1 to >=2),
+    // report the menu upscaler-disable flag (matching vanilla DataMenu/InventoryMenu bit 29) so
+    // DLSS/FSR2/FSR3/XeSS falls back to CAS + TemporalAA_idTech7 instead of skipping DLSS with
+    // unresolved jitter or thrashing one shared upscaler context across scenes.
+    // On 1.16.244 CollectMenu3DScenes spills a local (&menu->unkA8) into the 5th stack argument
+    // slot ([entry_rsp + 0x28]); reserve that slot in the hook signature so the spill does not
+    // overwrite our saved r14 and corrupt Main_SubmitView's r14 == 0 invariant (which otherwise
+    // writes non-zero garbage into UI::menusToAdvance._size at UI+0x440).
+    struct Menu3DUpscalerHook
+    {
+        using Fn = bool(void*, std::uint32_t*, void*, float*, std::uint64_t);
+
+        static bool Modified(void* uiManager, std::uint32_t* sceneList, void* unk3, float* outScale, std::uint64_t)
+        {
+            const std::uint32_t beforeCount = sceneList ? *sceneList : 0;
+            const bool          disableUpscaler = Original()(uiManager, sceneList, unk3, outScale, 0);
+            const std::uint32_t afterCount = sceneList ? *sceneList : 0;
+            if (beforeCount >= 1 && afterCount > beforeCount) {
+                return true;
+            }
+            return disableUpscaler;
+        }
+
+        static REL::THook<Fn>& Original()
+        {
+            (void)REL::FHookStore::GetSingleton();
+            static REL::THook<Fn> hook{ REL::EHookStep::None, REL::ID(54144), 0x157, &Modified };
+            return hook;
+        }
+    };
+
+    [[nodiscard]] bool InstallMultiSceneRenderHooks()
+    {
+        return InstallHooks<SceneHistoryHook, Menu3DUpscalerHook>();
+    }
+
+    // ---- Scaleform hardware scissor clipping for fitted menus (1.16.244) ---------------------------
+    // Setting DisplayObject.scrollRect on the SkillsMenu root activates Scaleform's stencil mask
+    // path (HAL DepthStencil_StencilTestLessEqual, HAL+0x1F0 = 5). Starfield's precompiled DX12
+    // Scaleform PSO manifest (#0xAB, 88 entries) omits masked twins for 23 of 52 unmasked PSOs
+    // (including Solid, TexTG-Instanced, TexUV, TexTGVertex, Blend_Add, Blend_Multiply), so drawing
+    // a full menu subtree under scrollRect hits a null PipelineDx12* in HAL::SetShader and AVs at
+    // Starfield.exe+29D1225.
+    // Scaleform::Render::Viewport::View_UseScissorRect (0x04) instead routes through HAL::updateViewport
+    // -> ID3D12GraphicsCommandList::RSSetViewports + RSSetScissorRects with DepthStencil_Disabled,
+    // clipping SkillsMenu's 3324 px InspectPopup backdrop and offscreen SkillTab panels without
+    // stencil masking or Stage.RESIZE. Because UI_AdvanceActiveMenus calls IMenu::UpdateViewport
+    // (ID 130641) every frame before Movie::Capture, we re-apply the scissor rect immediately after
+    // that call (ID 130455 + 0x275).
+    struct GFxViewport
+    {
+        std::int32_t  bufferWidth{ 0 };     // 00
+        std::int32_t  bufferHeight{ 0 };    // 04
+        std::int32_t  left{ 0 };            // 08
+        std::int32_t  top{ 0 };             // 0C
+        std::int32_t  width{ 1 };           // 10
+        std::int32_t  height{ 1 };          // 14
+        std::int32_t  scissorLeft{ 0 };     // 18
+        std::int32_t  scissorTop{ 0 };      // 1C
+        std::int32_t  scissorWidth{ 0 };    // 20
+        std::int32_t  scissorHeight{ 0 };   // 24
+        std::uint32_t flags{ 0 };           // 28 - bit 2 (0x04) = View_UseScissorRect
+        float         scale{ 1.0f };        // 2C
+        float         aspectRatio{ 1.0f };  // 30
+    };
+    static_assert(sizeof(GFxViewport) == 0x34);
+
+    constexpr std::uint32_t kViewUseScissorRect = 1u << 2;
+    constexpr std::size_t   kMovieSetViewportSlot = 12;  // MovieImpl vtable +0x60 (1.16.244)
+    constexpr std::size_t   kMovieGetViewportSlot = 13;  // MovieImpl vtable +0x68 (1.16.244)
+
+    // Identity-compared only (never dereferenced); movie pointer guards against address reuse.
+    std::atomic<const RE::IMenu*>                 g_scissorMenu{ nullptr };
+    std::atomic<const RE::Scaleform::GFx::Movie*> g_scissorMovie{ nullptr };
+    std::atomic_bool                              g_scissorLogged{ false };
+    std::atomic_bool                              g_scissorHookInstalled{ false };
+
+    void SetScissorTarget(const RE::IMenu* menu)
+    {
+        g_scissorLogged.store(false, std::memory_order_relaxed);
+        g_scissorMovie.store(menu ? menu->uiMovie.get() : nullptr, std::memory_order_relaxed);
+        g_scissorMenu.store(menu, std::memory_order_release);
+    }
+
+    void ClearScissorTarget()
+    {
+        g_scissorMenu.store(nullptr, std::memory_order_release);
+        g_scissorMovie.store(nullptr, std::memory_order_relaxed);
+    }
+
+    void GetMovieViewport(const RE::Scaleform::GFx::Movie* movie, GFxViewport& out)
+    {
+        using Fn = void (*)(const RE::Scaleform::GFx::Movie*, GFxViewport*);
+        const auto* vtbl = *reinterpret_cast<void* const* const*>(movie);
+        reinterpret_cast<Fn>(vtbl[kMovieGetViewportSlot])(movie, &out);
+    }
+
+    void SetMovieViewport(RE::Scaleform::GFx::Movie* movie, const GFxViewport& viewport)
+    {
+        using Fn = void (*)(RE::Scaleform::GFx::Movie*, const GFxViewport&);
+        const auto* vtbl = *reinterpret_cast<void* const* const*>(movie);
+        reinterpret_cast<Fn>(vtbl[kMovieSetViewportSlot])(movie, viewport);
+    }
+
+    bool ApplyTerminalScissor(RE::IMenu* menu, bool logRect)
+    {
+        auto* movie = menu ? menu->uiMovie.get() : nullptr;
+        if (!movie) {
+            return false;
+        }
+        GFxViewport vp{};
+        GetMovieViewport(movie, vp);
+        if (vp.width <= 0 || vp.height <= 0) {
+            return false;
+        }
+        constexpr double kStageW = 1920.0;
+        constexpr double kStageH = 1080.0;
+        constexpr double kScreenLeft = 220.0;
+        constexpr double kScreenTop = 110.0;
+        constexpr double kScreenW = 1480.0;
+        constexpr double kScreenH = kStageH * (kScreenW / kStageW);  // 832.5
+
+        // SkillsMenu uses ScaleModeType::kShowAll centered in the viewport.
+        const double stageScale = std::min(static_cast<double>(vp.width) / kStageW, static_cast<double>(vp.height) / kStageH);
+        const double stageLeft = static_cast<double>(vp.left) + (static_cast<double>(vp.width) - kStageW * stageScale) * 0.5;
+        const double stageTop = static_cast<double>(vp.top) + (static_cast<double>(vp.height) - kStageH * stageScale) * 0.5;
+
+        const int vpRight = vp.left + vp.width;
+        const int vpBottom = vp.top + vp.height;
+        const int left = std::clamp(static_cast<int>(std::floor(stageLeft + kScreenLeft * stageScale)), vp.left, vpRight);
+        const int top = std::clamp(static_cast<int>(std::floor(stageTop + kScreenTop * stageScale)), vp.top, vpBottom);
+        const int right = std::clamp(static_cast<int>(std::ceil(stageLeft + (kScreenLeft + kScreenW) * stageScale)), left, vpRight);
+        const int bottom = std::clamp(static_cast<int>(std::ceil(stageTop + (kScreenTop + kScreenH) * stageScale)), top, vpBottom);
+        if (right <= left || bottom <= top) {
+            return false;
+        }
+
+        vp.scissorLeft = left;
+        vp.scissorTop = top;
+        vp.scissorWidth = right - left;
+        vp.scissorHeight = bottom - top;
+        vp.flags |= kViewUseScissorRect;
+        SetMovieViewport(movie, vp);
+        if (logRect) {
+            REX::INFO("terminal scissor applied to {}: {},{} {}x{} (viewport {},{} {}x{})",
+                menu->menuName.c_str(), vp.scissorLeft, vp.scissorTop, vp.scissorWidth, vp.scissorHeight,
+                vp.left, vp.top, vp.width, vp.height);
+        }
+        return true;
+    }
+
+    // Call to IMenu::UpdateViewport (ID 130641) inside UI_AdvanceActiveMenus (ID 130455 + 0x275).
+    struct MenuViewportScissorHook
+    {
+        using Fn = void(RE::IMenu*);
+
+        static void Modified(RE::IMenu* menu)
+        {
+            Original()(menu);
+            if (menu &&
+                menu == g_scissorMenu.load(std::memory_order_acquire) &&
+                menu->uiMovie &&
+                menu->uiMovie.get() == g_scissorMovie.load(std::memory_order_relaxed) &&
+                Is(menu->menuName, "SkillsMenu")) {
+                const bool logRect = !g_scissorLogged.exchange(true, std::memory_order_relaxed);
+                static_cast<void>(ApplyTerminalScissor(menu, logRect));
+            }
+        }
+
+        static REL::THook<Fn>& Original()
+        {
+            (void)REL::FHookStore::GetSingleton();
+            static REL::THook<Fn> hook{ REL::EHookStep::None, REL::ID(130455), 0x275, &Modified };
+            return hook;
+        }
+    };
+
+    [[nodiscard]] bool InstallMenuViewportScissorHook()
+    {
+        const bool ok = InstallHooks<MenuViewportScissorHook>();
+        g_scissorHookInstalled.store(ok, std::memory_order_relaxed);
+        return ok;
+    }
+
     std::atomic<std::int64_t> g_menuClosedMs{ -100000 };
 
     // Carrier on top: the UI hides every menu below the topmost 0x100 menu, but not the
@@ -219,14 +734,11 @@ namespace
     // menu opens and after the data menu's CloseShort (switch to a sub menu).
     [[nodiscard]] std::int64_t SteadyMs();
 
-    std::atomic<RE::IMenu*>   g_cursorMenu{ nullptr };
     std::atomic<std::int64_t> g_coverUntilMs{ 0 };
     // switch to the status page: the cover's flat screen would hide the doll for the ~20 ms until the page is fitted
     // (video 15-25-03: 2 video frames without doll). The screen comes back after this moment unless the page was fitted.
     std::atomic<std::int64_t> g_deferScreenAtMs{ 0 };
-    RE::Scaleform::GFx::Value g_coverSprite;
-    bool                      g_coverMade = false;
-    bool                      g_coverShown = false;
+    std::atomic_bool          g_coverShown{ false };
 
     // shows/hides the terminal cover in the cursor menu SWF right away (the trigger may come in the very
     // frame the screen would go black, waiting for the next task tick is one frame too late)
@@ -236,26 +748,72 @@ namespace
     // (on top of every menu). Both copies get the same calls.
     struct CoverHost
     {
-        RE::IMenu*                menu{ nullptr };
-        RE::Scaleform::GFx::Value loader;
-        std::string               prepared{ "?" };
-        const char*               tag{ "" };
-        bool                      staged{ false };
-    };
-    CoverHost g_coverHosts[2] = { { .tag = "HUDMessagesMenu" }, { .tag = "CursorMenu" } };
+        // Identity-compared only against a fresh ref-counted UI::GetMenu lookup; never dereferenced.
+        const RE::IMenu*                 menuIdentity{ nullptr };
+        const RE::Scaleform::GFx::Movie* movieIdentity{ nullptr };
+        RE::Scaleform::GFx::Value        loader;
+        bool                             prepared{ false };  // has been told the dimming
+        const char*                      tag{ "" };
+        bool                             staged{ false };
 
-    void CoverAttach(RE::IMenu* a_menu, CoverHost& a_host, bool a_bottom)
+        void Reset()
+        {
+            loader = RE::Scaleform::GFx::Value();
+            menuIdentity = nullptr;
+            movieIdentity = nullptr;
+            prepared = false;
+            staged = false;
+        }
+    };
+
+    std::array<CoverHost, 2>& CoverHosts()
     {
-        if (!a_menu || !a_menu->uiMovie || !a_menu->uiMovie->asMovieRoot || !a_menu->menuObj.IsObject()) {
+        // Intentionally immortal: GFx::Value::~Value touches Scaleform ObjectInterface/MemoryHeap,
+        // which may already be torn down before DLL_PROCESS_DETACH.
+        static auto* hosts = new std::array<CoverHost, 2>{
+            CoverHost{ .tag = "HUDMessagesMenu" },
+            CoverHost{ .tag = "CursorMenu" }
+        };
+        return *hosts;
+    }
+
+    // Cover updates triggered off the UI thread (e.g. UIMessageQueue::AddMessage) are queued here
+    // and drained on the UI thread in Heartbeat::CursorCoverTick before UI_AdvanceActiveMenus.
+    struct PendingCoverAction
+    {
+        std::optional<std::string> screenColors;
+        bool                       flatScreen{ false };
+        std::string                flatMenu;
+    };
+    std::mutex         g_coverActionMutex;
+    PendingCoverAction g_pendingCoverAction;
+
+    void QueueCoverScreen(std::string colors)
+    {
+        std::scoped_lock lock(g_coverActionMutex);
+        g_pendingCoverAction.screenColors = std::move(colors);
+    }
+
+    void QueueCoverFlatScreen(std::string_view menuName)
+    {
+        std::scoped_lock lock(g_coverActionMutex);
+        g_pendingCoverAction.flatScreen = true;
+        g_pendingCoverAction.flatMenu = std::string(menuName);
+    }
+
+    void CoverAttach(RE::IMenu* menu, CoverHost& host, bool bottom)
+    {
+        if (!menu || !menu->uiMovie || !menu->uiMovie->asMovieRoot || !menu->menuObj.IsObject()) {
             return;
         }
-        auto*                     root = a_menu->uiMovie->asMovieRoot.get();
+        host.Reset();
+        auto*                     root = menu->uiMovie->asMovieRoot.get();
         RE::Scaleform::GFx::Value loader, req;
         root->CreateObject(&loader, "flash.display.Loader");
         RE::Scaleform::GFx::Value url("terminalcover.swf");
         root->CreateObject(&req, "flash.net.URLRequest", &url, 1);
         if (!loader.IsObject() || !req.IsObject()) {
-            REX::WARN("cover: could not make a loader in {}", a_host.tag);
+            REX::WARN("cover: could not make a loader in {}", host.tag);
             return;
         }
         // own class domain (measured 18.10.: does not stop class names resolving to the host's, hence
@@ -271,192 +829,190 @@ namespace
             RE::Scaleform::GFx::Value loadArgs[2] = { req, ctx };
             loading = loader.Invoke("load", nullptr, loadArgs, 2);
         } else {
-            REX::WARN("cover: no own class domain in {} (ApplicationDomain/LoaderContext not available)", a_host.tag);
+            REX::WARN("cover: no own class domain in {} (ApplicationDomain/LoaderContext not available)", host.tag);
             loading = loader.Invoke("load", nullptr, &req, 1);
         }
-        bool       added = false;
-        if (a_bottom) {  // cursor menu: below the pointer
+        bool added = false;
+        if (bottom) {  // cursor menu: below the pointer
             RE::Scaleform::GFx::Value args[2] = { loader, RE::Scaleform::GFx::Value(0.0) };
-            added = a_menu->menuObj.Invoke("addChildAt", nullptr, args, 2);
+            added = menu->menuObj.Invoke("addChildAt", nullptr, args, 2);
         } else {
-            added = a_menu->menuObj.Invoke("addChild", nullptr, &loader, 1);
+            added = menu->menuObj.Invoke("addChild", nullptr, &loader, 1);
         }
-        a_host.menu = a_menu;
-        a_host.loader = loader;
-        a_host.prepared = "?";
-        REX::INFO("cover: terminalcover.swf into {} (load {}, added {})", a_host.tag, loading, added);
+        host.menuIdentity = menu;
+        host.movieIdentity = menu->uiMovie.get();
+        host.loader = loader;
+        host.prepared = false;
+        host.staged = false;
+        REX::INFO("cover: terminalcover.swf into {} (load {}, added {})", host.tag, loading, added);
     }
 
-    // calls a function of the loaded cover (false while terminalcover.swf is still loading)
-    bool CoverCall(CoverHost& a_host, const char* a_fn, const RE::Scaleform::GFx::Value& a_arg)
+    // calls a function of the loaded cover (false while terminalcover.swf is still loading; UI thread only)
+    bool CoverCall(CoverHost& host, const char* fn, const RE::Scaleform::GFx::Value& arg)
     {
-        if (!a_host.menu || !a_host.loader.IsObject()) {
+        if (!host.menuIdentity || !host.loader.IsObject()) {
+            return false;
+        }
+        auto*      ui = RE::UI::GetSingleton();
+        const auto menu = ui ? ui->GetMenu(RE::BSFixedString(host.tag)) : RE::Scaleform::Ptr<RE::IMenu>{};
+        if (!menu || !menu->uiMovie) {
+            return false;  // temporarily closed (e.g. CursorMenu between menus); keep host intact
+        }
+        if (menu.get() != host.menuIdentity || menu->uiMovie.get() != host.movieIdentity) {
+            host.Reset();  // replaced by a new menu/movie instance
             return false;
         }
         // terminalcover.swf: its timeline holds exactly one object, our cover (class HailComponent)
         RE::Scaleform::GFx::Value content, cover, idx(0.0);
-        if (!a_host.loader.GetMember("content", &content) || !content.IsObject() || !content.Invoke("getChildAt", &cover, &idx, 1) || !cover.IsObject()) {
+        if (!host.loader.GetMember("content", &content) || !content.IsObject() || !content.Invoke("getChildAt", &cover, &idx, 1) || !cover.IsObject()) {
             return false;
         }
-        return cover.Invoke(a_fn, nullptr, &a_arg, 1);
+        return cover.Invoke(fn, nullptr, &arg, 1);
     }
 
     // Vanilla menus the bridge puts into the terminal screen when they open from the data menu ([Live]
     // sFitMenus, menu names; default: database and status page - the status page name is a guess from the
     // event DataMenu_SelectedStatusMenu, check "menu open" in the log). The inventory is handled apart.
-    [[nodiscard]] bool IsFitMenu(std::string_view a_name)
+    [[nodiscard]] bool IsFitMenu(std::string_view name)
     {
         // the skills menu of the Skills Menu Redesign has its own terminal layer (SkillsMenuBridge.dll): not fitted from here
-        static const bool skillsMod = GetModuleHandleW(L"SkillsMenuBridge.dll") != nullptr;
-        if (skillsMod && a_name == "SkillsMenu") {
+        if (HasSkillsMod() && name == "SkillsMenu") {
             return false;
         }
-        const auto ini = (GameDir() / L"Data" / L"SFSE" / L"Plugins" / L"TerminalBgBridge.ini").wstring();
-        wchar_t    buf[256]{};
-        GetPrivateProfileStringW(L"Live", L"sFitMenus", L"AlmanacMenu,StatusMenu,SkillsMenu", buf, 256, ini.c_str());
-        std::string list;
-        for (const wchar_t* c = buf; *c; ++c) {
-            list.push_back(static_cast<char>(*c));
-        }
-        std::size_t pos = 0;
-        while (pos <= list.size()) {
-            auto end = list.find(',', pos);
-            if (end == std::string::npos) {
-                end = list.size();
-            }
-            if (list.substr(pos, end - pos) == a_name) {
-                return true;
-            }
-            pos = end + 1;
-        }
-        return false;
-    }
-
-    // the cover in this host has loaded the current picture
-    [[nodiscard]] bool CoverHostReady(CoverHost& a_host)
-    {
-        if (!a_host.menu || !a_host.loader.IsObject() || g_bgBusy.load()) {
-            return false;
-        }
-        {
-            std::lock_guard lock(g_bgMutex);
-            if (g_bgName.empty() || a_host.prepared != g_bgName) {
-                return false;  // the cover has not been given the current picture yet
-            }
-        }
-        RE::Scaleform::GFx::Value content, cover, idx(0.0), ready, none;
-        return a_host.loader.GetMember("content", &content) && content.IsObject() && content.Invoke("getChildAt", &cover, &idx, 1) &&
-               cover.IsObject() && cover.Invoke("TerminalCoverIsReady", &ready, &none, 0) && ready.IsBoolean() && ready.GetBoolean();
+        return GetConfig().fitMenus.contains(std::string(name));
     }
 
     // Screen of the cover while a sub menu loads = that menu's own background with its vignette: centre,
     // middle, corner (hex), measured 19.10. from video 06-00-52 (radial median of the background,
     // corrected for the video encoding). [Colors] <menu name>=hex,hex,hex overrides. "" = none.
-    [[nodiscard]] std::string MenuScreenColors(std::string_view a_menu)
+    [[nodiscard]] std::string MenuScreenColors(std::string_view menuName)
     {
-        static const std::pair<std::string_view, const char*> kDefaults[] = {
-            { "BSMissionMenu", "17202F,111722,0D131A" }, { "InventoryMenu", "0E1C24,0D1B23,0A1418" }, { "BarterMenu", "0E1C24,0D1B23,0A1418" },
-            { "SkillsMenu", "212D34,202A39,0C1219" }, { "PowersMenu", "112232,0B1520,060C0F" }
-        };
-        std::string c;
-        for (const auto& [n, v] : kDefaults) {
-            if (n == a_menu) {
-                c = v;
-            }
+        const auto& colors = GetConfig().menuColors;
+        if (const auto it = colors.find(Lower(std::string(menuName))); it != colors.end()) {
+            return it->second;
         }
-        const auto   ini = (GameDir() / L"Data" / L"SFSE" / L"Plugins" / L"TerminalBgBridge.ini").wstring();
-        std::wstring key(a_menu.begin(), a_menu.end());
-        wchar_t      buf[64]{};
-        GetPrivateProfileStringW(L"Colors", key.c_str(), L"", buf, 64, ini.c_str());
-        if (buf[0]) {
-            c.clear();
-            for (const wchar_t* p = buf; *p; ++p) {
-                c.push_back(static_cast<char>(*p));
-            }
-        }
-        return c;
+        return {};
     }
 
-    void CoverScreen(const std::string& a_colors)
+    void CoverScreen(const std::string& colors)
     {
-        RE::Scaleform::GFx::Value arg(a_colors.c_str());
-        for (auto& h : g_coverHosts) {
+        RE::Scaleform::GFx::Value arg(colors.c_str());
+        for (auto& h : CoverHosts()) {
             static_cast<void>(CoverCall(h, "TerminalCoverScreen", arg));
         }
     }
 
-    void CoverFrame(bool a_on)
+    void CoverFrame(bool on)
     {
-        RE::Scaleform::GFx::Value arg(a_on);
+        auto&                     hosts = CoverHosts();
+        RE::Scaleform::GFx::Value arg(on);
         // HUDMessagesMenu draws the frame; the CursorMenu copy (its root follows the mouse and shook)
         // stays off while the frame stands
-        static_cast<void>(CoverCall(g_coverHosts[0], "TerminalCoverFrame", arg));
-        static_cast<void>(CoverCall(g_coverHosts[1], "TerminalCoverSuppress", arg));
-        if (a_on) {
-            RE::Scaleform::GFx::Value on(true);
-            static_cast<void>(CoverCall(g_coverHosts[0], "TerminalCoverShow", on));
+        static_cast<void>(CoverCall(hosts[0], "TerminalCoverFrame", arg));
+        static_cast<void>(CoverCall(hosts[1], "TerminalCoverSuppress", arg));
+        if (on) {
+            RE::Scaleform::GFx::Value showOn(true);
+            static_cast<void>(CoverCall(hosts[0], "TerminalCoverShow", showOn));
         }
     }
 
-    void CoverFull(bool a_on)
+    void CoverApply(bool want)
     {
-        RE::Scaleform::GFx::Value arg(a_on);
-        for (auto& h : g_coverHosts) {
-            static_cast<void>(CoverCall(h, "TerminalCoverFull", arg));
-        }
-    }
-
-    void CoverApply(bool a_want)
-    {
-        if (a_want == g_coverShown) {
+        if (want == g_coverShown.load()) {
             return;
         }
-        RE::Scaleform::GFx::Value arg(a_want);
+        RE::Scaleform::GFx::Value arg(want);
         bool                      any = false;
-        for (auto& h : g_coverHosts) {
+        for (auto& h : CoverHosts()) {
             any = CoverCall(h, "TerminalCoverShow", arg) || any;
         }
-        g_coverShown = a_want;
-        if (!a_want) {
+        g_coverShown.store(want);
+        if (!want) {
+            {
+                std::scoped_lock lock(g_coverActionMutex);
+                g_pendingCoverAction.flatScreen = false;
+                g_pendingCoverAction.flatMenu.clear();
+            }
             g_quickSession.store(false);
             CoverScreen("");  // next time the plain screen colour again
         }
-        REX::INFO("cover {}{}", a_want ? "on" : "off", any ? "" : " (no cover loaded yet)");
+        REX::INFO("cover {}{}", want ? "on" : "off", any ? "" : " (no cover loaded yet)");
     }
 
     // the sub menu that ends the cover once it reports GridTermReady() (inventory, skills; a sub menu
-    // of the Terminal-Redesign ends it with its "DM done" log line)
-    std::atomic<RE::IMenu*> g_coverSub{ nullptr };
-    // vanilla menu fitted into the terminal screen whose prompts/background are still to be done (main thread)
-    std::atomic<RE::IMenu*> g_fitPending{ nullptr };
-    double                  g_fitK = 0.77, g_fitSw = 1920, g_fitSh = 1080, g_fitShiftMenu = 25;
-    void                    FitContentTick();
+    // of the Terminal-Redesign ends it with its "DM done" log line) - stored by name, re-fetched ref-counted
+    std::mutex  g_coverSubMutex;
+    std::string g_coverSubName;
+
+    void SetCoverSubName(std::string_view name)
+    {
+        std::scoped_lock lock(g_coverSubMutex);
+        g_coverSubName = std::string(name);
+    }
+
+    void ClearCoverSubName()
+    {
+        std::scoped_lock lock(g_coverSubMutex);
+        g_coverSubName.clear();
+    }
+
+    [[nodiscard]] bool HasCoverSubName()
+    {
+        std::scoped_lock lock(g_coverSubMutex);
+        return !g_coverSubName.empty();
+    }
+
+    [[nodiscard]] std::string GetCoverSubName()
+    {
+        std::scoped_lock lock(g_coverSubMutex);
+        return g_coverSubName;
+    }
+
+    // vanilla menu fitted into the terminal screen whose prompts/background are still to be done (UI thread)
+    struct FitPending
+    {
+        std::string name;
+        double      k{ 0.77 };
+        double      sw{ 1920.0 };
+        double      sh{ 1080.0 };
+        double      shiftMenu{ 25.0 };
+    };
+    std::mutex                g_fitPendingMutex;
+    std::optional<FitPending> g_fitPending;
+
+    void ClearFitPending()
+    {
+        std::scoped_lock lock(g_fitPendingMutex);
+        g_fitPending.reset();
+    }
+
+    void                      FitContentTick();
     std::atomic<std::int64_t> g_coverSinceMs{ 0 };
     std::atomic_bool          g_dmTransient{ false };  // data menu opened by F2/F4, no window layer yet
 
-    // keeps the cover up for at least a_ms from now (a_ms < 0: [Live] iCursorCoverMs)
-    void CoverRequest(int a_ms = -1)
+    // keeps the cover up for at least ms from now (ms < 0: [Live] iCursorCoverMs)
+    void CoverRequest(int ms = -1)
     {
-        const auto ini = (GameDir() / L"Data" / L"SFSE" / L"Plugins" / L"TerminalBgBridge.ini").wstring();
-        if (IniLive(L"bCursorCover", 1) == 0) {
+        const auto& cfg = GetConfig();
+        if (!cfg.cursorCover) {
             return;
         }
-        const auto ms = a_ms >= 0 ? a_ms : IniLive(L"iCursorCoverMs", 500);
+        const auto durationMs = ms >= 0 ? ms : cfg.cursorCoverMs;
         const auto now = SteadyMs();
-        if (!g_coverShown) {
+        if (!g_coverShown.load()) {
             g_coverSinceMs.store(now);
         }
-        if (now + ms > g_coverUntilMs.load()) {
-            g_coverUntilMs.store(now + ms);
+        if (now + durationMs > g_coverUntilMs.load()) {
+            g_coverUntilMs.store(now + durationMs);
         }
         CoverApply(true);
     }
 
     // the menu behind the cover has drawn its first full picture: take the cover away
-    void CoverDone(const char* a_why)
+    void CoverDone(const char* why)
     {
-        if (g_coverShown) {
-            REX::INFO("cursor cover done after {} ms ({})", SteadyMs() - g_coverSinceMs.load(), a_why);
+        if (g_coverShown.load()) {
+            REX::INFO("cursor cover done after {} ms ({})", SteadyMs() - g_coverSinceMs.load(), why);
             g_coverUntilMs.store(0);
             CoverApply(false);
         }
@@ -481,8 +1037,7 @@ namespace
         {
             const char* name = e.menuName.c_str();
             if (name && *name) {
-                static const bool trace = IniLive(L"bTraceUI", 0) != 0;
-                if (trace) {
+                if (GetConfig().traceUI) {
                     PROCESS_MEMORY_COUNTERS_EX pmc{};
                     pmc.cb = sizeof(pmc);
                     if (e.opening && GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
@@ -493,10 +1048,9 @@ namespace
                     }
                 }
                 if (!e.opening && std::string_view(name) == "HUDMessagesMenu") {
-                    // its movie may go away (loading screen): drop our reference to the cover in it,
-                    // a new movie gets a new cover (OnMovieCreated)
-                    g_coverHosts[0].loader = RE::Scaleform::GFx::Value();
-                    g_coverHosts[0].menu = nullptr;
+                    // HUDMessagesMenu destroys and recreates its movie on load screens; drop our cover
+                    // reference now (CursorMenu keeps its movie for the whole session across open/close).
+                    CoverHosts()[0].Reset();
                 }
                 {
                     const std::string_view n = name;
@@ -504,7 +1058,7 @@ namespace
                     // (from the map it was left full screen and only the cover showed the frame, 07.11. 19:08:47)
                     bool fitInTerminal = false;
                     if (IsFitMenu(n)) {
-                        std::lock_guard lock(g_openMenusMutex);
+                        std::scoped_lock lock(g_openMenusMutex);
                         fitInTerminal = g_openMenus.contains("DataMenu") || g_openMenus.contains("GalaxyStarMapMenu");
                     }
                     // container menu while a terminal is open (a mod's container from a terminal option): the screen of the
@@ -516,7 +1070,7 @@ namespace
                             SetGenesisVisible(false);
                             // the terminal stays on top for the keys even when hidden (test 21.11.: the first TAB closed the
                             // invisible terminal): close it now, so the container takes TAB / hold TAB itself
-                            if (auto* queue = RE::UIMessageQueue::GetSingleton(); queue && IniLive(L"bContainerCloseTerminal", 1) != 0) {
+                            if (auto* queue = RE::UIMessageQueue::GetSingleton(); queue && GetConfig().containerCloseTerminal) {
                                 queue->AddMessage(RE::BSFixedString("GenesisTerminalMenu"), RE::UI_MESSAGE_TYPE::kHide);
                             }
                             REX::INFO("container in the terminal screen: terminal hidden and closed");
@@ -525,40 +1079,27 @@ namespace
                             REX::INFO("container closed: terminal shown again");
                         }
                     }
+                    if (!e.opening && n == "SkillsMenu") {
+                        ClearScissorTarget();
+                    }
                     const bool sub = n == "InventoryMenu" || n == "SkillsMenu" || n == "PowersMenu" || n == "BSMissionMenu" || fitInTerminal ||
                                      (n == "BarterMenu" && BarterTerminalOn()) || containerTerm;
-                    if (e.opening && n == "BarterMenu") {
-                        g_barterSession.store(false);
-                    }
                     if (e.opening && n == "DataMenu") {
-                        g_coverSub.store(nullptr);
-                        // only when one of our keys opened it (sPreKeys): the ship key (F3) or
-                        // another way to a full screen menu also passes the data menu
-                        if (g_quickSub.load() == 3) {
-                            REX::INFO("quick ship: no cover at the data menu's start");
-                        } else if (SteadyMs() - g_preAtMs.load() < 1000) {
-                            CoverRequest();
-                        }
-                        if (g_hudBack.load() && IniLive(L"bPreCoverAtOpen", 1) != 0) {
-                            g_hudBack.store(false);
-                            g_hudBackSinceMs.store(0);
-                            Hud(true);
-                            REX::INFO("UI back at data menu open, under the cover");
-                        }
+                        ClearCoverSubName();
                     } else if (e.opening && sub) {
                         // the sub menu exists now and draws in a few frames (ends the cover when ready)
                         g_subOpenMs.store(SteadyMs());
                         g_quickSession.store(false);
                         CoverRequest(400);
                     } else if (!e.opening && sub) {
-                        g_coverSub.store(nullptr);
-                        g_fitPending.store(nullptr);
+                        ClearCoverSubName();
+                        ClearFitPending();
                         if (g_frameSession.exchange(false)) {
                             CoverFrame(false);
                             CoverDone("scaled menu closed");
                         }
                         // back into the data menu that came with F2/F4: it builds its window layer
-                        // only now and stays black until its picture is in ("DM done" ends the cover)
+                        // only now ("DM done" ends the cover)
                         if (g_dmTransient.load()) {
                             CoverRequest(400);
                         }
@@ -569,14 +1110,17 @@ namespace
                         g_dataMenuClosedMs.store(SteadyMs());
                     }
                 }
-                std::lock_guard lock(g_openMenusMutex);
-                if (e.opening) {
-                    g_openMenus.emplace(name);
-                } else {
-                    g_openMenus.erase(std::string(name));
-                    g_menuClosedMs.store(SteadyMs());
-                    g_tabDownAtClose.store((GetAsyncKeyState(VK_TAB) & 0x8000) != 0);
+                {
+                    std::scoped_lock lock(g_openMenusMutex);
+                    if (e.opening) {
+                        g_openMenus.emplace(name);
+                    } else {
+                        g_openMenus.erase(std::string(name));
+                        g_menuClosedMs.store(SteadyMs());
+                        g_tabDownAtClose.store((GetAsyncKeyState(VK_TAB) & 0x8000) != 0);
+                    }
                 }
+                RefreshShouldForceWorld();
             }
             return RE::BSEventNotifyControl::kContinue;
         }
@@ -600,29 +1144,10 @@ namespace
     // in Interface	erminaladdon.swf, which the bridge loads into the menu's own movie when it is created. Until the addon
     // reports the layer is up (it removes the black cover the bridge put into the movie); the cover (CursorMenu)
     // hides the opening anyway. If the addon never gets there the root is shown again after [Live] iAddonTimeoutMs.
-    [[nodiscard]] bool IsAddonMenu(const RE::BSFixedString& a_name)
+    [[nodiscard]] bool IsAddonMenu(const RE::BSFixedString& name)
     {
-        const char* n = a_name.c_str();
-        if (!n || !*n) {
-            return false;
-        }
-        const auto ini = (GameDir() / L"Data" / L"SFSE" / L"Plugins" / L"TerminalBgBridge.ini").string();
-        char       buf[512]{};
-        GetPrivateProfileStringA("Live", "sAddonMenus", "", buf, sizeof(buf), ini.c_str());
-        std::stringstream ss(buf);
-        std::string       item;
-        while (std::getline(ss, item, ';')) {
-            while (!item.empty() && item.front() == ' ') {
-                item.erase(item.begin());
-            }
-            while (!item.empty() && item.back() == ' ') {
-                item.pop_back();
-            }
-            if (item == n) {
-                return true;
-            }
-        }
-        return false;
+        const char* n = name.c_str();
+        return n && *n && GetConfig().addonMenus.contains(std::string(n));
     }
 
     // only the menu NAME is kept: a raw IMenu* dangled when the menu closed before the entry was done (crash 18.11.,
@@ -634,13 +1159,6 @@ namespace
     };
     std::mutex                g_addonMutex;
     std::vector<AddonPending> g_addonPending;
-
-    // terminals in the world (no data menu before them): until the window layer is up the menu is hidden with alpha 0 (the
-    // live world stays visible, as the old patched SWFs did) instead of the black cover
-    [[nodiscard]] bool IsWorldTerminal(const RE::BSFixedString& n)
-    {
-        return Is(n, "MissionBoard") || Is(n, "ResearchMenu") || Is(n, "GenesisTerminalMenu");
-    }
 
     void AddonAttach(RE::IMenu* a_menu)
     {
@@ -663,28 +1181,15 @@ namespace
             RE::Scaleform::GFx::Value ctxArgs[2] = { RE::Scaleform::GFx::Value(false), domain };
             root->CreateObject(&ctx, "flash.system.LoaderContext", ctxArgs, 2);
         }
-        // a black cover inside the movie until the addon has put the window layer in place (it removes it): the engine draws
-        // its own background for some menus (BSMissionMenu: light grey) in the first frame, only something opaque in the movie
-        // hides that (the carrier class used to add exactly this; alpha 0 on the root hid it too, video 17-43-37: one grey frame)
-        const bool world = IsWorldTerminal(a_menu->menuName);
-        if (world) {
-            static_cast<void>(a_menu->menuObj.SetMember("alpha", RE::Scaleform::GFx::Value(0.0)));
-        }
-        {
-            RE::Scaleform::GFx::Value black, g;
-            root->CreateObject(&black, "flash.display.Sprite");
-            if (black.IsObject() && black.GetMember("graphics", &g) && g.IsObject()) {
-                // world terminal: the cover only marks "addon not there yet" (transparent), the root's alpha hides the menu
-                RE::Scaleform::GFx::Value fillArgs[2] = { RE::Scaleform::GFx::Value(0.0), RE::Scaleform::GFx::Value(world ? 0.0 : 1.0) };
-                RE::Scaleform::GFx::Value rectArgs[4] = { RE::Scaleform::GFx::Value(-3000.0), RE::Scaleform::GFx::Value(-3000.0),
-                    RE::Scaleform::GFx::Value(8000.0), RE::Scaleform::GFx::Value(8000.0) };
-                g.Invoke("beginFill", nullptr, fillArgs, 2);
-                g.Invoke("drawRect", nullptr, rectArgs, 4);
-                g.Invoke("endFill", nullptr, nullptr, 0);
-                static_cast<void>(black.SetMember("name", RE::Scaleform::GFx::Value("TerminalAddonBlack")));
-                static_cast<void>(black.SetMember("mouseEnabled", RE::Scaleform::GFx::Value(false)));
-                a_menu->menuObj.Invoke("addChild", nullptr, &black, 1);
-            }
+        // the menu stays hidden (alpha 0, the world is visible) until the addon has put the window layer in place; an empty
+        // sprite marks "addon not there yet" (the addon renames and removes it, AddonTick looks for it)
+        static_cast<void>(a_menu->menuObj.SetMember("alpha", RE::Scaleform::GFx::Value(0.0)));
+        RE::Scaleform::GFx::Value marker;
+        root->CreateObject(&marker, "flash.display.Sprite");
+        if (marker.IsObject()) {
+            static_cast<void>(marker.SetMember("name", RE::Scaleform::GFx::Value("TerminalAddonWait")));
+            static_cast<void>(marker.SetMember("mouseEnabled", RE::Scaleform::GFx::Value(false)));
+            a_menu->menuObj.Invoke("addChild", nullptr, &marker, 1);
         }
         bool loading = false;
         if (ctx.IsObject()) {
@@ -718,62 +1223,72 @@ namespace
     // heartbeat (behind the menu advance): a menu whose addon did not report in time is shown anyway
     void AddonTick()
     {
-        std::lock_guard lock(g_addonMutex);
-        if (g_addonPending.empty()) {
-            return;
+        std::vector<AddonPending> todo;
+        {
+            std::scoped_lock lock(g_addonMutex);
+            if (g_addonPending.empty()) {
+                return;
+            }
+            todo.swap(g_addonPending);
         }
-        const auto now = SteadyMs();
-        const auto timeout = IniLive(L"iAddonTimeoutMs", 600);
-        auto* ui = RE::UI::GetSingleton();
-        for (auto it = g_addonPending.begin(); it != g_addonPending.end();) {
-            bool done = now - it->sinceMs > 3000;
+        const auto                now = SteadyMs();
+        const auto                timeout = GetConfig().addonTimeoutMs;
+        auto*                     ui = RE::UI::GetSingleton();
+        std::vector<AddonPending> remaining;
+        for (auto& item : todo) {
+            bool done = now - item.sinceMs > 3000;
             if (!done) {
                 // fresh, ref-counted pointer: alive while we use it. Null = not registered yet (the first ms after the
                 // movie was made) or already closed: give it 400 ms before the entry is dropped.
-                const auto menu = ui ? ui->GetMenu(RE::BSFixedString(it->name.c_str())) : RE::Scaleform::Ptr<RE::IMenu>{};
+                const auto menu = ui ? ui->GetMenu(RE::BSFixedString(item.name.c_str())) : RE::Scaleform::Ptr<RE::IMenu>{};
                 if (!menu) {
-                    done = now - it->sinceMs > 400;
+                    done = now - item.sinceMs > 400;
                 } else if (menu->menuObj.IsObject()) {
-                    RE::Scaleform::GFx::Value cover, nm("TerminalAddonBlack");
-                    const bool                have = menu->menuObj.Invoke("getChildByName", &cover, &nm, 1) && cover.IsObject();
+                    RE::Scaleform::GFx::Value marker, nm("TerminalAddonWait");
+                    const bool                have = menu->menuObj.Invoke("getChildByName", &marker, &nm, 1) && marker.IsObject();
                     if (!have) {
-                        REX::INFO("addon: {} shown after {} ms", it->name, now - it->sinceMs);
+                        REX::INFO("addon: {} shown after {} ms", item.name, now - item.sinceMs);
                         done = true;
-                    } else if (now - it->sinceMs > timeout) {
-                        menu->menuObj.Invoke("removeChild", nullptr, &cover, 1);
+                    } else if (now - item.sinceMs > timeout) {
+                        menu->menuObj.Invoke("removeChild", nullptr, &marker, 1);
                         static_cast<void>(menu->menuObj.SetMember("alpha", RE::Scaleform::GFx::Value(1.0)));
-                        REX::WARN("addon: {} did not report in {} ms - shown without it", it->name, timeout);
+                        REX::WARN("addon: {} did not report in {} ms - shown without it", item.name, timeout);
                         done = true;
                     }
                 }
             }
-            it = done ? g_addonPending.erase(it) : it + 1;
+            if (!done) {
+                remaining.push_back(std::move(item));
+            }
+        }
+        if (!remaining.empty()) {
+            std::scoped_lock lock(g_addonMutex);
+            for (auto& item : remaining) {
+                const bool superseded = std::ranges::any_of(g_addonPending, [&](const AddonPending& p) { return p.name == item.name; });
+                if (!superseded) {
+                    g_addonPending.push_back(std::move(item));
+                }
+            }
         }
     }
 
-    [[nodiscard]] bool BarterMenuOpen()
-    {
-        std::lock_guard lock(g_openMenusMutex);
-        return g_openMenus.contains("BarterMenu");
-    }
-
-    // [Live] bTerminalBarter: trader menu in the terminal screen (needs the world picture)
+    // [Live] bTerminalBarter: trader menu in the terminal screen
     [[nodiscard]] bool BarterTerminalOn()
     {
         // the trader menu runs in the terminal screen only with the Inventory Menu UI Overhaul (its SWF has the terminal
         // layer); the vanilla trader stays full screen and is not held, covered or waited for
-        static const bool invMod = GetModuleHandleW(L"InventoryMenuUIOverhaul.dll") != nullptr;
-        return invMod && IniLive(L"bTerminalBarter", 1) != 0 && IniLive(L"bTerminalBg", 1) != 0;
+        const auto& cfg = GetConfig();
+        return HasInventoryMod() && cfg.terminalBarter && cfg.terminalBg;
     }
 
     // [Live] bTerminalContainer: a container menu opened while a terminal is open runs in the terminal screen (IMUO draws it)
     [[nodiscard]] bool ContainerTerminalOn()
     {
-        static const bool invMod = GetModuleHandleW(L"InventoryMenuUIOverhaul.dll") != nullptr;
-        if (!invMod || IniLive(L"bTerminalContainer", 1) == 0 || IniLive(L"bTerminalBg", 1) == 0) {
+        const auto& cfg = GetConfig();
+        if (!HasInventoryMod() || !cfg.terminalContainer || !cfg.terminalBg) {
             return false;
         }
-        std::lock_guard lock(g_openMenusMutex);
+        std::scoped_lock lock(g_openMenusMutex);
         return g_openMenus.contains("GenesisTerminalMenu");
     }
 
@@ -798,26 +1313,19 @@ namespace
         return pid == GetCurrentProcessId();
     }
 
-    // ---- delayed menu open (18.10.) ----------------------------------------------------------------
+    // ---- menu messages (18.10.) --------------------------------------------------------------------
     // The game asks for a menu with UIMessageQueue::AddMessage(name, kShow) (1.16.244: ID 130659,
-    // +0x25556a0; it only appends to the queue under a lock, so a message can be added later from
-    // another thread). A kShow for the data menu from the game is held back here: the world picture
-    // is taken first and the message (with everything queued behind it, in order) goes on once the
-    // cover in HUDMessagesMenu has the picture. Keys and input stay untouched - the game decides
-    // tap/hold (Tab = data menu / map) itself. Replaces the raw input hook (key hold) of the same day.
-    using AddMessage_t = std::int64_t (*)(void*, const RE::BSFixedString&, std::uint32_t);
-    AddMessage_t g_origAddMessage = nullptr;  // trampoline: the original function
-
+    // +0x25556a0; it only appends to the queue under a lock, so a message can be added from any
+    // thread). The hook drops requests that come from a key still held, holds the MissionBoard's
+    // hide for its fade, and queues cover visual updates onto the UI thread.
     struct PendingMessage
     {
-        void*               queue;
-        RE::BSFixedString   name;
-        std::uint32_t       type;
+        void*             queue;
+        RE::BSFixedString name;
+        std::uint32_t     type;
     };
-    std::mutex                  g_msgMutex;
-    std::vector<PendingMessage> g_pending;
-    std::atomic<std::int64_t>   g_pendingSinceMs{ 0 };
-    thread_local bool           t_flushing = false;
+    std::mutex        g_msgMutex;
+    thread_local bool t_flushing = false;
 
     [[nodiscard]] bool LoggedMenu(std::string_view n)
     {
@@ -832,277 +1340,167 @@ namespace
     // MissionBoard closes at once (vanilla CloseMenu in a private callback, no close animation): its hide is held here,
     // the addon fades the terminal out (TerminalBridgeFade) and gives it back; at the latest after iFadeCloseMaxMs
     std::optional<PendingMessage> g_fadeHide;
-    std::atomic_bool              g_fadeAsk{ false };    // the SWF has not taken the request yet
-    std::atomic_bool              g_fadeDone{ false };   // the SWF finished its fade
+    std::atomic_bool              g_fadeAsk{ false };   // the SWF has not taken the request yet
+    std::atomic_bool              g_fadeDone{ false };  // the SWF finished its fade
     std::atomic<std::int64_t>     g_fadeSinceMs{ 0 };
 
     // Tab held to exit a menu and still held after it closed: the same press would open the map
     // (14:14:15 log, 23 ms after the close). A new press needs a release first.
     [[nodiscard]] bool MapHoldBlocked()
     {
-        return g_tabDownAtClose.load() && !OtherMenuOpen() && SteadyMs() - g_menuClosedMs.load() < IniLive(L"iHoldExitBlockMs", 1500) &&
+        return g_tabDownAtClose.load() && !OtherMenuOpen() && SteadyMs() - g_menuClosedMs.load() < GetConfig().holdExitBlockMs &&
                (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
     }
 
-    std::int64_t HookedAddMessage(void* a_queue, const RE::BSFixedString& a_name, std::uint32_t a_type)
+    // UIMessageQueue::AddMessage (1.16.244: ID 130659, first instruction: mov [rsp+10h], rbx).
+    struct AddMessageHook
     {
-        if (t_flushing) {
-            return g_origAddMessage(a_queue, a_name, a_type);
-        }
-        const char*            c = a_name.c_str();
-        const std::string_view n = c ? c : "";
-        const char*            what = a_type == 0 ? "show" : (a_type == 2 ? "hide" : "update");
+        using Fn = std::int64_t(void*, const RE::BSFixedString&, std::uint32_t);
+
+        static std::int64_t Modified(void* queue, const RE::BSFixedString& name, std::uint32_t type)
         {
-            std::lock_guard lock(g_msgMutex);
-            if (!g_pending.empty()) {  // keep the order behind a held message
-                g_pending.push_back({ a_queue, a_name, a_type });
-                REX::INFO("ui message {} {}: queued behind the held data menu", n, what);
-                return 0;
+            if (t_flushing) {
+                return Original(queue, name, type);
             }
-        }
-        if (a_type == 0 && n == "GalaxyStarMapMenu" && MapHoldBlocked()) {
-            REX::INFO("ui message GalaxyStarMapMenu show dropped: Tab held since a menu closed");
-            return 0;
-        }
-        if (a_type == 0 && n == "GalaxyStarMapMenu" && !OtherMenuOpen() && IniLive(L"bMapPicture", 1) != 0) {
-            // the map opened from the game: its missions menu sits in the terminal, but with the map open no picture of
-            // the world can be taken any more (navy behind the terminal, 07.11.) - take it before the map, it stays while
-            // the map is open (BgCleanupTick waits for all menus to close)
-            if (IniLive(L"bDelayOpen", 1) != 0 && IniLive(L"bTerminalBg", 1) != 0 && GameForeground() && !g_bgBusy.load()) {
-                std::lock_guard lock(g_msgMutex);
-                g_pending.push_back({ a_queue, a_name, a_type });
-                g_pendingSinceMs.store(SteadyMs());
-                g_captureRequest.store(true);
-                REX::INFO("ui message GalaxyStarMapMenu show held until the world picture is there");
-                return 0;
-            }
-        }
-        if (a_type == 0 && n == "DataMenu" && !OtherMenuOpen()) {
-            // closing a menu with a key: the menu is gone at once (instant close) and the release of the
-            // key reached the game as a new tap - the data menu opened again (15:52:54 log, 44-112 ms)
-            if (SteadyMs() - g_dataMenuClosedMs.load() < IniLive(L"iReopenBlockMs", 300)) {
-                REX::INFO("ui message DataMenu show dropped: {} ms after it closed", SteadyMs() - g_dataMenuClosedMs.load());
-                return 0;
-            }
-            if (IniLive(L"bDelayOpen", 1) != 0 && IniLive(L"bTerminalBg", 1) != 0 && GameForeground() && !g_bgBusy.load()) {
-                std::lock_guard lock(g_msgMutex);
-                g_pending.push_back({ a_queue, a_name, a_type });
-                g_pendingSinceMs.store(SteadyMs());
-                g_captureRequest.store(true);
-                REX::INFO("ui message DataMenu show held until the world picture is there");
-                return 0;
-            }
-        }
-        if (a_type == 0 && n == "DataSlateMenu" && !OtherMenuOpen()) {
-            // a data slate read in the world: the same held open as the data menu's, so the slate gets its own
-            // picture of the world (from the inventory it lies over the inventory's picture, no hold there)
-            if (IniLive(L"bDelayOpen", 1) != 0 && IniLive(L"bTerminalBg", 1) != 0 && GameForeground() && !g_bgBusy.load()) {
-                std::lock_guard lock(g_msgMutex);
-                g_pending.push_back({ a_queue, a_name, a_type });
-                g_pendingSinceMs.store(SteadyMs());
-                g_captureRequest.store(true);
-                REX::INFO("ui message DataSlateMenu show held until the world picture is there");
-                return 0;
-            }
-        }
-        if (a_type == 2 && n == "MissionBoard" && IniLive(L"bFadeClose", 1) != 0) {
-            std::lock_guard lock(g_msgMutex);
-            if (!g_fadeHide) {
-                g_fadeHide = PendingMessage{ a_queue, a_name, a_type };
-                g_fadeSinceMs.store(SteadyMs());
-                g_fadeDone.store(false);
-                g_fadeAsk.store(true);
-                REX::INFO("ui message MissionBoard hide held for the fade");
-            }
-            return 0;
-        }
-        if ((LoggedMenu(n) || n == "DataSlateMenu") && a_type != 1) {
-            REX::INFO("ui message {} {}", n, what);
-        }
-        if (a_type == 0) {
-            if (const auto col = MenuScreenColors(n); !col.empty()) {
-                CoverScreen(col);
-            }
-            // the switch from the data menu (click) opened the cover to its frame only for ~80 ms (the status page keeps its
-            // doll in the open screen); the target is known now: any other terminal sub menu gets the flat screen at once, the
-            // engine's black first frame of the new menu otherwise shows through the open screen (video 17-55-15: 1-8 black frames)
-            if (g_deferScreenAtMs.load() != 0 && g_coverShown && !IsFitMenu(n) &&
-                (n == "InventoryMenu" || n == "SkillsMenu" || n == "BSMissionMenu" || n == "PowersMenu")) {
-                g_deferScreenAtMs.store(0);
-                CoverFrame(false);
-                REX::INFO("cover: flat screen at once for {} (target known)", n);
-            }
-            if (!IsFitMenu(n) && (n == "InventoryMenu" || n == "SkillsMenu" || n == "BSMissionMenu" || n == "PowersMenu")) {
-                g_subShowAtMs.store(SteadyMs());
-            }
-        }
-        return g_origAddMessage(a_queue, a_name, a_type);
-    }
-
-
-    // ---- trader menu (BarterMenu) open ------------------------------------------------------------------------------
-    // The trader menu is not opened through AddMessage(name, type) (no "show" in the log, only the "hide"): the game calls
-    // the function at +0xa41050 (queue, name*, ?, data*), which builds a kShow message with a 4 byte value (the vendor
-    // handle) and adds it. A dialogue stays open below, the engine then draws the menu on black, so a picture of the
-    // world has to be taken BEFORE the menu shows: this show is held back like the data menu's (UI hidden, picture,
-    // message goes on). Read 24.10. with capstone: callers +0x1f21df7 and +0x1fca8f9 pass the BarterMenu name.
-    using AddShowData_t = std::int64_t (*)(void*, const RE::BSFixedString*, std::uint64_t, const std::uint32_t*);
-    AddShowData_t g_origAddShowData = nullptr;
-
-    struct HeldShow
-    {
-        void*             queue;
-        RE::BSFixedString name;
-        std::uint64_t     r8;
-        std::uint32_t     data;
-    };
-    std::optional<HeldShow>   g_heldShow;
-    std::atomic<std::int64_t> g_heldShowSinceMs{ 0 };
-    thread_local bool         t_flushShow = false;
-
-    std::int64_t HookedAddShowData(void* a_queue, const RE::BSFixedString* a_name, std::uint64_t a_r8, const std::uint32_t* a_data)
-    {
-        // the map held open with Tab has no AddMessage show (log 07.11. 01:21:26, 01:21:48): measured here whether it comes this way
-        if (!t_flushShow && a_name) {
-            const char*            c = a_name->c_str();
+            const auto&            cfg = GetConfig();
+            const char*            c = name.c_str();
             const std::string_view n = c ? c : "";
-            if (n != "BarterMenu") {
-                REX::INFO("ui message {} show with data", n);
-            }
-            if (n == "GalaxyStarMapMenu" && MapHoldBlocked()) {
-                REX::INFO("ui message GalaxyStarMapMenu show with data dropped: Tab held since a menu closed");
+            const char*            what = type == 0 ? "show" : (type == 2 ? "hide" : "update");
+            if (type == 0 && n == "GalaxyStarMapMenu" && MapHoldBlocked()) {
+                REX::INFO("ui message GalaxyStarMapMenu show dropped: Tab held since a menu closed");
                 return 0;
             }
-        }
-        if (!t_flushShow && a_name && a_data) {
-            const char*            c = a_name->c_str();
-            const std::string_view n = c ? c : "";
-            if (n == "BarterMenu") {
-                REX::INFO("ui message BarterMenu show (data {})", *a_data);
-                if (BarterTerminalOn() && IniLive(L"bDelayOpen", 1) != 0 && GameForeground() && !g_bgBusy.load() && !BarterMenuOpen()) {
-                    if (const auto col = MenuScreenColors(n); !col.empty()) {
-                        CoverScreen(col);
-                    }
-                    {
-                        std::lock_guard lock(g_msgMutex);
-                        g_heldShow = HeldShow{ a_queue, *a_name, a_r8, *a_data };
-                    }
-                    g_heldShowSinceMs.store(SteadyMs());
-                    g_barterSinceMs.store(SteadyMs());
-                    g_barterSession.store(true);
-                    g_captureRequest.store(true);
-                    REX::INFO("ui message BarterMenu show held until the world picture is there");
+            if (type == 0 && n == "DataMenu" && !OtherMenuOpen()) {
+                // closing a menu with a key: the menu is gone at once (instant close) and the release of the
+                // key reached the game as a new tap - the data menu opened again (15:52:54 log, 44-112 ms)
+                if (SteadyMs() - g_dataMenuClosedMs.load() < cfg.reopenBlockMs) {
+                    REX::INFO("ui message DataMenu show dropped: {} ms after it closed", SteadyMs() - g_dataMenuClosedMs.load());
                     return 0;
                 }
             }
+            if (type == 2 && n == "MissionBoard" && cfg.fadeClose) {
+                std::scoped_lock lock(g_msgMutex);
+                if (!g_fadeHide) {
+                    g_fadeHide = PendingMessage{ queue, name, type };
+                    g_fadeSinceMs.store(SteadyMs());
+                    g_fadeDone.store(false);
+                    g_fadeAsk.store(true);
+                    REX::INFO("ui message MissionBoard hide held for the fade");
+                }
+                return 0;
+            }
+            if ((LoggedMenu(n) || n == "DataSlateMenu") && type != 1) {
+                REX::INFO("ui message {} {}", n, what);
+            }
+            if (type == 0) {
+                // AddMessage can run off the UI thread; defer Scaleform cover calls to CursorCoverTick.
+                if (auto col = MenuScreenColors(n); !col.empty()) {
+                    QueueCoverScreen(std::move(col));
+                }
+                if (g_deferScreenAtMs.load() != 0 && g_coverShown.load() && !IsFitMenu(n) &&
+                    (n == "InventoryMenu" || n == "SkillsMenu" || n == "BSMissionMenu" || n == "PowersMenu")) {
+                    g_deferScreenAtMs.store(0);
+                    QueueCoverFlatScreen(n);
+                }
+                if (!IsFitMenu(n) && (n == "InventoryMenu" || n == "SkillsMenu" || n == "BSMissionMenu" || n == "PowersMenu")) {
+                    g_subShowAtMs.store(SteadyMs());
+                }
+            }
+            return Original(queue, name, type);
         }
-        return g_origAddShowData(a_queue, a_name, a_r8, a_data);
+
+        inline static REL::TEntryHook<Fn, 5> Original{
+            REL::EntryPoint<Fn, 5>{
+                RE::ID::UIMessageQueue::AddMessage,
+                SFSE::RUNTIME_SF_1_16_244,
+                { 0x48, 0x89, 0x5C, 0x24, 0x10 }
+            },
+            &Modified
+        };
+    };
+
+    // ---- menus opened with data ---------------------------------------------------------------------------------------
+    // Some menus (the trader, the map held open with Tab) do not come through AddMessage(name, type): the game calls
+    // ID 60196 (+0xa41050, first instruction: mov [rsp+08h], rbx), which builds a kShow message with a 4-byte value.
+    struct AddShowDataHook
+    {
+        using Fn = std::int64_t(void*, const RE::BSFixedString*, std::uint64_t, const std::uint32_t*);
+
+        static std::int64_t Modified(void* queue, const RE::BSFixedString* name, std::uint64_t unk3, const std::uint32_t* data)
+        {
+            if (name) {
+                const char*            c = name->c_str();
+                const std::string_view n = c ? c : "";
+                REX::INFO("ui message {} show with data", n);
+                if (n == "GalaxyStarMapMenu" && MapHoldBlocked()) {
+                    REX::INFO("ui message GalaxyStarMapMenu show with data dropped: Tab held since a menu closed");
+                    return 0;
+                }
+            }
+            return Original(queue, name, unk3, data);
+        }
+
+        inline static REL::TEntryHook<Fn, 5> Original{
+            REL::EntryPoint<Fn, 5>{
+                REL::ID(60196),
+                SFSE::RUNTIME_SF_1_16_244,
+                { 0x48, 0x89, 0x5C, 0x24, 0x08 }
+            },
+            &Modified
+        };
+    };
+
+    [[nodiscard]] bool InstallAddMessageHook()
+    {
+        if (const auto res = REL::InstallEntryHooks(AddMessageHook::Original); !res) {
+            REX::WARN("ui message hook (ID {}): {}, no hook", res.error().site.id(), res.error().reason);
+            return false;
+        }
+        REX::INFO("ui message hook installed (ID {})", RE::ID::UIMessageQueue::AddMessage.id());
+        return true;
     }
 
     [[nodiscard]] bool InstallShowDataHook()
     {
-        static constexpr std::uint8_t kPrologue[16] = { 0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x20, 0x44, 0x89, 0x44, 0x24, 0x18, 0x56 };
-        const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-        const auto target = base + 0xa41050;
-        if (!Readable(reinterpret_cast<void*>(target), 16) || std::memcmp(reinterpret_cast<void*>(target), kPrologue, 16) != 0) {
-            REX::WARN("ui message hook: unexpected bytes at the show-with-data function {:#x}, no trader hold", target);
+        if (const auto res = REL::InstallEntryHooks(AddShowDataHook::Original); !res) {
+            REX::WARN("show-with-data hook (ID {}): {}, no hook", res.error().site.id(), res.error().reason);
             return false;
         }
-        auto* tramp = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-        if (!tramp) {
-            return false;
-        }
-        auto absJump = [](std::uint8_t* a_at, std::uintptr_t a_to) {
-            a_at[0] = 0xFF;
-            a_at[1] = 0x25;
-            std::memset(a_at + 2, 0, 4);
-            std::memcpy(a_at + 6, &a_to, 8);
-        };
-        std::memcpy(tramp, kPrologue, 16);
-        absJump(tramp + 16, target + 16);
-        g_origAddShowData = reinterpret_cast<AddShowData_t>(tramp);
-        std::uint8_t patch[16];
-        absJump(patch, reinterpret_cast<std::uintptr_t>(&HookedAddShowData));
-        patch[14] = 0x90;
-        patch[15] = 0x90;
-        REL::WriteSafe(target, patch, sizeof(patch));
-        REX::INFO("trader menu hook installed at +{:#x}", target - base);
-        return true;
-    }
-
-    // 14-byte absolute jump over the first 16 bytes (4 whole instructions, none RIP-relative, read
-    // 18.10. with capstone): mov [rsp+10],rbx / mov [rsp+20],rbp / mov [rsp+18],r8d / push rsi
-    [[nodiscard]] bool InstallAddMessageHook()
-    {
-        static constexpr std::uint8_t kPrologue[16] = { 0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x20, 0x44, 0x89, 0x44, 0x24, 0x18, 0x56 };
-        const auto target = RE::ID::UIMessageQueue::AddMessage.address();
-        if (!Readable(reinterpret_cast<void*>(target), 16) || std::memcmp(reinterpret_cast<void*>(target), kPrologue, 16) != 0) {
-            REX::WARN("ui message hook: unexpected bytes at AddMessage {:#x}, no hook", target);
-            return false;
-        }
-        auto* tramp = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-        if (!tramp) {
-            return false;
-        }
-        auto absJump = [](std::uint8_t* a_at, std::uintptr_t a_to) {
-            a_at[0] = 0xFF;
-            a_at[1] = 0x25;
-            std::memset(a_at + 2, 0, 4);
-            std::memcpy(a_at + 6, &a_to, 8);
-        };
-        std::memcpy(tramp, kPrologue, 16);
-        absJump(tramp + 16, target + 16);
-        g_origAddMessage = reinterpret_cast<AddMessage_t>(tramp);
-        std::uint8_t patch[16];
-        absJump(patch, reinterpret_cast<std::uintptr_t>(&HookedAddMessage));
-        patch[14] = 0x90;
-        patch[15] = 0x90;
-        REL::WriteSafe(target, patch, sizeof(patch));
-        const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-        REX::INFO("ui message hook installed at +{:#x}", target - base);
+        REX::INFO("show-with-data hook installed (ID 60196)");
         return true;
     }
 
     // Own quick keys ([Keys], virtual key codes; the game's Quick-* bindings are unbound). The game's own
     // quick keys open the data menu directly and hidden (no queue message, log 16:25): black/navy
-    // frames and no picture in time. Here the key only asks for the data menu like Tab (held until
-    // the picture is there); the data menu SWF then picks the sub menu itself (TerminalBridgeQuick, the
-    // same event as a click) and closes straight into the game when the sub menu closes.
+    // frames. Here the key only asks for the data menu like Tab; the data menu SWF then picks the sub menu itself
+    // (TerminalBridgeQuick, the same event as a click) and closes straight into the game when the sub menu closes.
     // Only reads the key state.
     std::atomic<std::int64_t> g_quickAtMs{ -100000 };
     constexpr const char*     kQuickNames[] = { "", "Missions", "Inventory", "Ship", "Skills", "Powers" };
-    constexpr const wchar_t*  kQuickKeys[] = { L"", L"iMissions", L"iInventory", L"iShip", L"iSkills", L"iPowers" };
-    constexpr int             kQuickDefaults[] = { 0, 112, 113, 114, 115, 130 };
     constexpr const char*     kQuickMenus[] = { "", "BSMissionMenu", "InventoryMenu", "SpaceshipEditorMenu", "SkillsMenu", "PowersMenu" };
     // the data menu of a quick key is only a way through: the cover stays up from its start until the
     // sub menu is there (video 05-52-55: the data menu showed while it switched): g_quickSession
 
     void QuickKeyTick()
     {
-        static int          keys[6]{};
-        static bool         down[6]{};
-        static std::int64_t readAt = -100000;
-        if (SteadyMs() - readAt > 2000) {
-            readAt = SteadyMs();
-            for (int i = 1; i < 6; ++i) {
-                keys[i] = IniInt(L"Keys", kQuickKeys[i], kQuickDefaults[i]);
-            }
-        }
-        int pressed = 0;
+        const auto& cfg = GetConfig();
+        const auto& keys = cfg.quickKeys;
+        static bool down[6]{};
+        int         pressed = 0;
         // Missions key with a hold: the game keeps its own Quick-Missions binding on [Keys] iMissionsNative (hold = pick
-        // the active mission). A short press is ours (world picture first, decided on release); once the key has been
+        // the active mission). A short press is ours (decided on release); once the key has been
         // down for iMissionsHoldMs the native key is pressed for the game and released with ours.
         static std::int64_t missionsDownAt = 0;
         static bool         missionsPending = false;
         static bool         missionsNativeDown = false;
-        const int           holdMs = IniInt(L"Keys", L"iMissionsHoldMs", 0);
-        const int           nativeKey = IniInt(L"Keys", L"iMissionsNative", 0);
-        auto                sendNative = [&](bool a_down) {
+        const int           holdMs = cfg.missionsHoldMs;
+        const int           nativeKey = cfg.missionsNative;
+        auto                sendNative = [&](bool isDown) {
             INPUT in{};
             in.type = INPUT_KEYBOARD;
             in.ki.wVk = static_cast<WORD>(nativeKey);
             in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(static_cast<UINT>(nativeKey), MAPVK_VK_TO_VSC));
-            in.ki.dwFlags = KEYEVENTF_SCANCODE | (a_down ? 0 : KEYEVENTF_KEYUP);
+            in.ki.dwFlags = KEYEVENTF_SCANCODE | (isDown ? 0 : KEYEVENTF_KEYUP);
             SendInput(1, &in, sizeof(in));
         };
         for (int i = 1; i < 6; ++i) {
@@ -1110,7 +1508,7 @@ namespace
             if (i == 1 && holdMs > 0 && nativeKey > 0 && nativeKey < 256) {
                 bool missionsOpen = false;
                 {
-                    std::lock_guard lock(g_openMenusMutex);
+                    std::scoped_lock lock(g_openMenusMutex);
                     missionsOpen = g_openMenus.contains(kQuickMenus[1]);
                 }
                 if (d && !down[i]) {
@@ -1150,10 +1548,10 @@ namespace
         // the same key again in its menu: straight back into the game (like the game's quick keys)
         bool subOpen = false;
         {
-            std::lock_guard lock(g_openMenusMutex);
+            std::scoped_lock lock(g_openMenusMutex);
             subOpen = g_openMenus.contains(kQuickMenus[pressed]);
         }
-        if (subOpen && SteadyMs() - g_subOpenMs.load() < IniLive(L"iCloseBlockMs", 500)) {
+        if (subOpen && SteadyMs() - g_subOpenMs.load() < cfg.closeBlockMs) {
             // a double press: closing the data menu while it was still playing its opening left it at the label
             // CloseShortAnimFast, every later quick key then opened it as an empty pass-through (log 25.10. 09:55:54)
             REX::INFO("quick key {}: ignored, {} opened {} ms ago", keys[pressed], kQuickMenus[pressed], SteadyMs() - g_subOpenMs.load());
@@ -1167,11 +1565,11 @@ namespace
             }
             return;
         }
-        if (OtherMenuOpen() || g_bgBusy.load()) {
+        if (OtherMenuOpen()) {
             return;
         }
         if (pressed == 3) {
-            // ship: full screen menu, no terminal, no picture - ask for it directly like the game does for
+            // ship: full screen menu, no terminal - ask for it directly like the game does for
             // the star map (no data menu, no cover)
             REX::INFO("quick key {}: ship menu directly", keys[pressed]);
             queue->AddMessage(RE::BSFixedString("SpaceshipEditorMenu"), RE::UI_MESSAGE_TYPE::kShow);
@@ -1183,18 +1581,18 @@ namespace
         queue->AddMessage(RE::BSFixedString("DataMenu"), RE::UI_MESSAGE_TYPE::kShow);
     }
 
-    // heartbeat (behind the menu advance): take the picture for a held message, let the messages go once the cover has it
+    // heartbeat: the held MissionBoard hide goes on once the addon has faded the terminal out
     void FadeTick()
     {
         std::optional<PendingMessage> go;
         {
-            std::lock_guard lock(g_msgMutex);
+            std::scoped_lock lock(g_msgMutex);
             if (!g_fadeHide) {
                 return;
             }
             const auto ms = SteadyMs() - g_fadeSinceMs.load();
             const bool done = g_fadeDone.load();
-            if (!done && ms < IniLive(L"iFadeCloseMaxMs", 600)) {
+            if (!done && ms < GetConfig().fadeCloseMaxMs) {
                 return;
             }
             go = g_fadeHide;
@@ -1203,230 +1601,87 @@ namespace
             REX::INFO("MissionBoard hide given back after {} ms ({})", ms, done ? "faded" : "time-out");
         }
         t_flushing = true;
-        g_origAddMessage(go->queue, go->name, go->type);
-        t_flushing = false;
+        const REX::TScopeExit clearFlushing{ [] { t_flushing = false; } };
+        AddMessageHook::Original(go->queue, go->name, go->type);
     }
 
-    void PendingTick()
-    {
-        QuickKeyTick();
-        FadeTick();
-        if (g_captureRequest.exchange(false) && !g_bgBusy.load()) {
-            g_preAtMs.store(SteadyMs());
-            StartCapture();
-        }
-        {
-            std::optional<HeldShow> go;
-            // no menu open below the trader (the dialogue was closed first, e.g. Akila): when the menu opens the engine stops
-            // drawing the world and the cover, which was not up yet (UI hidden, CursorMenu just reopened), came 240 ms
-            // later - black in between (video 25.10. 09-26-52). With a dialogue below (New Atlantis) the world stays.
-            const bool barterNoMenu = !OtherMenuOpen();
-            static std::int64_t barterLeadAt = 0;
-            {
-                std::lock_guard lock(g_msgMutex);
-                if (g_heldShow) {
-                    const auto now = SteadyMs();
-                    const auto since = g_heldShowSinceMs.load();
-                    const auto done = g_capDoneMs.load();
-                    const bool busy = g_bgBusy.load();
-                    const bool ready = CoverHostReady(g_coverHosts[0]) ||
-                                       (!busy && done >= since && now - done >= IniLive(L"iDelayFallbackMs", 150)) ||
-                                       (!busy && done < since && now - since >= 300) || now - since >= IniLive(L"iDelayMaxMs", 600);
-                    if (ready && barterNoMenu) {
-                        if (barterLeadAt == 0) {
-                            barterLeadAt = now;
-                            // [Live] bBarterFullCover=1 (default): picture over the WHOLE screen first. 0 = off (tested 18.11.: the navy full
-                            // screen before the frame stays, it comes from the trader menu SWF, not from this cover)
-                            if (IniLive(L"bBarterFullCover", 1) != 0) {
-                                CoverFull(true);
-                            }
-                            CoverRequest(IniLive(L"iBarterLeadMs", 100) + IniLive(L"iBarterCoverMs", 400));
-                            if (g_hudBack.exchange(false)) {
-                                g_hudBackSinceMs.store(0);
-                                Hud(true);
-                            }
-                            REX::INFO("trader menu: UI back and picture over the screen first, menu in {} ms", IniLive(L"iBarterLeadMs", 100));
-                        }
-                        if (now - barterLeadAt < IniLive(L"iBarterLeadMs", 100)) {
-                            return;
-                        }
-                    }
-                    if (ready) {
-                        barterLeadAt = 0;
-                        go = g_heldShow;
-                        g_heldShow.reset();
-                    }
-                }
-            }
-            if (go) {
-                t_flushShow = true;
-                g_origAddShowData(go->queue, &go->name, go->r8, &go->data);
-                t_flushShow = false;
-                REX::INFO("trader menu show given back after {} ms", SteadyMs() - g_heldShowSinceMs.load());
-            }
-        }
-        std::vector<PendingMessage> out;
-        {
-            std::lock_guard lock(g_msgMutex);
-            if (g_pending.empty()) {
-                return;
-            }
-            const auto now = SteadyMs();
-            const auto since = g_pendingSinceMs.load();
-            const auto done = g_capDoneMs.load();
-            const bool busy = g_bgBusy.load();
-            const bool ready = CoverHostReady(g_coverHosts[0]) ||
-                               (!busy && done >= since && now - done >= IniLive(L"iDelayFallbackMs", 150)) ||
-                               (!busy && done < since && now - since >= 300) ||  // no picture was taken
-                               now - since >= IniLive(L"iDelayMaxMs", 600);
-            if (!ready) {
-                return;
-            }
-            // a data slate: the picture goes up first and the menu follows a few frames later - the engine draws one
-            // black frame when the menu opens and the cover set in the same moment came one frame too late (video 23-30-02)
-            static std::int64_t leadAt = 0;
-            bool                slate = false;
-            for (const auto& m : g_pending) {
-                slate = slate || (m.type == 0 && m.name.c_str() && std::string_view(m.name.c_str()) == "DataSlateMenu");
-            }
-            if (slate) {
-                if (leadAt == 0) {
-                    leadAt = now;
-                    CoverFull(true);
-                    CoverRequest(static_cast<int>(IniLive(L"iSlateLeadMs", 100) + IniLive(L"iSlateCoverMs", 350)));
-                    // the UI (and with it the cover in HUDMessagesMenu/CursorMenu) is still hidden from the picture-taking until a
-                    // menu opens - the cover stayed invisible and the black frame of the opening menu showed (video 23-33-56)
-                    if (g_hudBack.exchange(false)) {
-                        g_hudBackSinceMs.store(0);
-                        Hud(true);
-                    }
-                    REX::INFO("data slate: UI back and picture over the screen first, menu in {} ms", IniLive(L"iSlateLeadMs", 100));
-                }
-                if (now - leadAt < IniLive(L"iSlateLeadMs", 100)) {
-                    return;
-                }
-                leadAt = 0;
-            }
-            out.swap(g_pending);
-        }
-        t_flushing = true;
-        for (auto& m : out) {
-            if (m.type == 0 && m.name.c_str() && std::string_view(m.name.c_str()) == "DataSlateMenu") {
-                // the menu opens a few frames later and the engine draws one black frame first (video 23-23-07,
-                // HUDMessagesMenu is gone by then): the picture over the whole screen from the CursorMenu copy, the
-                // slate's own picture (same file) is up under it by the time this ends
-                CoverRequest(IniLive(L"iSlateCoverMs", 350));
-            }
-            g_origAddMessage(m.queue, m.name, m.type);
-        }
-        t_flushing = false;
-        REX::INFO("ui messages given back after {} ms ({})", SteadyMs() - g_pendingSinceMs.load(), out.size());
-    }
-
-    // heartbeat behind the menu advance (InstallPostAdvanceHeartbeat), every frame: bring the UI back after the capture, take the
-    // picture on the open key
+    // every frame, see InstallPostAdvanceHeartbeat
     class Heartbeat final : public SFSE::ITaskDelegate
     {
     public:
         void Destroy() override {}  // static, never freed
         void Run() override
         {
-            // the picture is taken: show the UI again only once the menu is open (it covers the
-            // HUD, so switching back is invisible) - showing it right away let the HUD blink up
-            // between the picture and the menu. A key that opened no menu: after 300 ms.
-            // the picture is taken: the UI comes back together with the cover when the data menu opens
-            // (menu-open event) - it covers the HUD there. No menu after 500 ms: back anyway.
-            if (g_hudBack.load()) {
-                if (g_hudBackSinceMs.load() == 0) {
-                    g_hudBackSinceMs.store(SteadyMs());
-                }
-                // trader menu held for its picture: the dialogue UI stays hidden until the menu is open
-                const bool barterWait = g_barterSession.load() && SteadyMs() - g_barterSinceMs.load() < 2500;
-                if (barterWait ? BarterMenuOpen() : (OtherMenuOpen() || SteadyMs() - g_hudBackSinceMs.load() > 500)) {
-                    g_hudBack.store(false);
-                    g_hudBackSinceMs.store(0);
-                    Hud(true);
-                }
-            }
             MovieTick();
-            PendingTick();
-            BgCleanupTick();
+            QuickKeyTick();
+            FadeTick();
             FitContentTick();
             CursorCoverTick();
             AddonTick();
         }
 
-        // back in the game (no menu but HUD/cursor/fader for 1.5 s): the picture was only for that
-        // menu session - delete it, the next key press takes a new one
-        static void BgCleanupTick()
-        {
-            // (not right after a key press either: its menu opens only a moment after the picture)
-            if (g_bgBusy.load() || OtherMenuOpen() || SteadyMs() - g_menuClosedMs.load() < 1500 || SteadyMs() - g_preAtMs.load() < 1500) {
-                return;
-            }
-            std::string old;
-            {
-                std::lock_guard lock(g_bgMutex);
-                old.swap(g_bgName);
-            }
-            if (!old.empty()) {
-                DeleteBgFile(old);
-            }
-        }
-
         static void CursorCoverTick()
         {
+            {
+                PendingCoverAction pending;
+                {
+                    std::scoped_lock lock(g_coverActionMutex);
+                    pending = std::exchange(g_pendingCoverAction, PendingCoverAction{});
+                }
+                if (pending.screenColors) {
+                    CoverScreen(*pending.screenColors);
+                }
+                if (pending.flatScreen && g_coverShown.load() && !g_frameSession.load()) {
+                    CoverFrame(false);
+                    REX::INFO("cover: flat screen at once for {} (target known)", pending.flatMenu);
+                }
+            }
             if (const auto t = g_deferScreenAtMs.load(); t != 0 && SteadyMs() >= t) {
                 g_deferScreenAtMs.store(0);
-                if (g_coverShown && !g_frameSession.load()) {
+                if (g_coverShown.load() && !g_frameSession.load()) {
                     CoverFrame(false);  // not the status page: the flat screen as before
                 }
             }
-            // terminalcover.swf (in HUDMessagesMenu and CursorMenu) draws the terminal: world picture
-            // border, frame and an empty screen; give each copy the current picture to preload
-            std::string name;
-            {
-                std::lock_guard lock(g_bgMutex);
-                name = g_bgName;
+            // terminalcover.swf (in HUDMessagesMenu and CursorMenu) draws the terminal: frame and an empty screen
+            auto& hosts = CoverHosts();
+            for (auto& h : hosts) {
+                const RE::Scaleform::GFx::Value dim(static_cast<double>(g_liveDim));
+                if (h.prepared || !CoverCall(h, "TerminalCoverDim", dim)) {
+                    continue;
+                }
+                h.prepared = true;
+                REX::INFO("cover ready in {}", h.tag);
+                if (&h == &hosts[1] && !h.staged) {
+                    // the CursorMenu's root follows the mouse and is moved by the input, not in step with
+                    // the cover's own placement: with the mouse moving the whole terminal image jumped
+                    // back and forth (video 19-56-25, 25.7 s). The layer goes to the stage instead.
+                    const RE::Scaleform::GFx::Value on(true);
+                    h.staged = CoverCall(h, "TerminalCoverStage", on);
+                    REX::INFO("cover layer of {} moved to the stage: {}", h.tag, h.staged);
+                }
             }
-            if (!g_bgBusy.load()) {  // "" resets the cover to the plain frame colour
-                for (auto& h : g_coverHosts) {
-                    if (h.prepared != name) {
-                        RE::Scaleform::GFx::Value arg(name.c_str());
-                        if (CoverCall(h, "TerminalCoverPrepare", arg)) {
-                            REX::INFO("cover picture '{}' in {}", name, h.tag);
-                            h.prepared = name;
-                            if (&h == &g_coverHosts[1] && !h.staged) {
-                                // the CursorMenu's root follows the mouse and is moved by the input, not in step with
-                                // the cover's own placement: with the mouse moving the whole terminal image jumped
-                                // back and forth (video 19-56-25, 25.7 s). The layer goes to the stage instead.
-                                RE::Scaleform::GFx::Value on(true);
-                                h.staged = CoverCall(h, "TerminalCoverStage", on);
-                                REX::INFO("cover layer of {} moved to the stage: {}", h.tag, h.staged);
-                            }
+            if (!g_coverShown.load()) {
+                return;
+            }
+            // inventory / skills: their SWF says when its own first picture is up (black cover gone)
+            if (const auto subName = GetCoverSubName(); !subName.empty()) {
+                if (auto* ui = RE::UI::GetSingleton()) {
+                    const auto sub = ui->GetMenu(RE::BSFixedString(subName.c_str()));
+                    if (sub && sub->uiMovie && sub->menuObj.IsObject()) {
+                        RE::Scaleform::GFx::Value ready;
+                        if (sub->menuObj.Invoke("GridTermReady", &ready) && ready.IsBoolean() && ready.GetBoolean()) {
+                            ClearCoverSubName();
+                            CoverDone(sub->menuName.c_str());
+                            return;
                         }
                     }
                 }
             }
-            if (!g_coverShown) {
-                return;
-            }
-            // inventory / skills: their SWF says when its own first picture is up (black cover gone)
-            if (auto* sub = g_coverSub.load(); sub && sub->uiMovie && sub->menuObj.IsObject()) {
-                RE::Scaleform::GFx::Value ready;
-                if (sub->menuObj.Invoke("GridTermReady", &ready) && ready.IsBoolean() && ready.GetBoolean()) {
-                    CoverDone(sub->menuName.c_str());
-                    return;
-                }
-            }
-            // a picture still being taken keeps the cover (at most 1 s)
-            const auto since = SteadyMs() - g_coverSinceMs.load();
-            if (!g_frameSession.load() && SteadyMs() >= g_coverUntilMs.load() && (!g_bgBusy.load() || since > 1000)) {
-                REX::INFO("cursor cover timeout after {} ms", since);
+            if (!g_frameSession.load() && SteadyMs() >= g_coverUntilMs.load()) {
+                REX::INFO("cursor cover timeout after {} ms", SteadyMs() - g_coverSinceMs.load());
                 CoverApply(false);
             }
         }
-
     };
 
     using Params = RE::Scaleform::GFx::FunctionHandler::Params;
@@ -1438,21 +1693,13 @@ namespace
         }
     }
 
-    // TerminalBridgeBg() -> String: "" = none, "pending" = being taken,
-    // else the file name under textures/interface
-    class BgHandler final : public RE::Scaleform::GFx::FunctionHandler
+    // TerminalBridgeDim() -> String: darken the live world around the terminal by this many percent
+    class DimHandler final : public RE::Scaleform::GFx::FunctionHandler
     {
     public:
         void Call(const Params& p) override
         {
-            std::string r;
-            if (g_bgBusy.load()) {
-                r = "pending";
-            } else {
-                std::lock_guard lock(g_bgMutex);
-                r = g_bgName;
-            }
-            ReturnString(p, r);
+            ReturnString(p, std::to_string(g_liveDim));
         }
     };
 
@@ -1467,14 +1714,7 @@ namespace
         {
             const int  i = g_quickSub.exchange(0);
             const bool ok = i > 0 && i < 6 && SteadyMs() - g_quickAtMs.load() < 3000;
-            if (ok && i == 3) {
-                // full screen menu: the world picture alone until the ship is drawn (~1.7 s after the
-                // menu opens, video 12-48-03: black until then); the plain cover time-out ends it
-                g_quickShipAtMs.store(SteadyMs());
-                g_quickSession.store(true);
-                CoverFull(true);
-                CoverRequest(IniLive(L"iShipCoverMs", 1900));
-            } else if (ok) {
+            if (ok) {
                 g_quickSession.store(true);
                 CoverScreen(MenuScreenColors(kQuickMenus[i]));
                 CoverRequest(1500);
@@ -1496,7 +1736,7 @@ namespace
                 ReturnString(p, yes ? "1" : "0");
                 return;
             }
-            ReturnString(p, IniInt(L"Kiosk", L"bTestMode", 1) != 0 ? "1" : "0");
+            ReturnString(p, GetConfig().kioskTestMode ? "1" : "0");
         }
     };
 
@@ -1530,25 +1770,21 @@ namespace
                 // visible); the switch to the sub menu comes right after
                 const std::string_view line = p.args[0].GetString();
                 if (line.find("label=CloseShortAnimFast") != std::string_view::npos) {
-                    if (SteadyMs() - g_quickShipAtMs.load() < 2000) {
-                        REX::INFO("quick ship: no cover for the switch");
-                    } else {
-                        CoverRequest(400);
-                        // not for a quick key: its target is known (never the status page) and the open screen showed
-                        // the data menu's content for ~80 ms (video 25.10. 08-27-15, frame with moon and ship)
-                        if (g_coverShown && !g_quickSession.load() && SteadyMs() - g_subShowAtMs.load() > 150) {
-                            CoverFrame(true);  // frame only, the screen stays open (doll) until the target is known
-                            g_deferScreenAtMs.store(SteadyMs() + 80);
-                        }
+                    CoverRequest(400);
+                    // not for a quick key: its target is known (never the status page) and the open screen showed
+                    // the data menu's content for ~80 ms (video 25.10. 08-27-15, frame with moon and ship)
+                    if (g_coverShown.load() && !g_quickSession.load() && SteadyMs() - g_subShowAtMs.load() > 150) {
+                        CoverFrame(true);  // frame only, the screen stays open (doll) until the target is known
+                        g_deferScreenAtMs.store(SteadyMs() + 80);
                     }
                 } else if (line.find("transient data menu (quick entry)") != std::string_view::npos) {
                     g_dmTransient.store(true);
                 } else if (line.find("DM done") != std::string_view::npos) {
-                    // data menu, powers or missions: window layer and picture are up
+                    // data menu, powers or missions: the window layer is up
                     g_dmTransient.store(false);
                     if (g_quickSession.load()) {
                         REX::INFO("quick: cover stays until the sub menu is up");
-                    } else if (!g_coverSub.load()) {
+                    } else if (!HasCoverSubName()) {
                         CoverDone("terminal menu done");
                     }
                 }
@@ -1558,79 +1794,53 @@ namespace
 
     // [Database] Headers=A;B in the ini: kiosk lists (by their header text) that open in the
     // database view (list + detail, search, compare). TerminalBridgeDbView(header) -> "1"/"0"
-    [[nodiscard]] std::string Trim(std::string s)
-    {
-        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
-            s.erase(s.begin());
-        }
-        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
-            s.pop_back();
-        }
-        return s;
-    }
-
-    [[nodiscard]] std::string Lower(std::string s)
-    {
-        std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return s;
-    }
-
     [[nodiscard]] bool IsDbList(const std::string& header)
     {
-        const auto ini = (GameDir() / L"Data" / L"SFSE" / L"Plugins" / L"TerminalBgBridge.ini").string();
-        char       buf[2048]{};
-        GetPrivateProfileStringA("Database", "Headers", "", buf, sizeof(buf), ini.c_str());
         const std::string want = Lower(Trim(header));
-        if (want.empty()) {
-            return false;
-        }
-        std::stringstream ss(buf);
-        std::string       item;
-        while (std::getline(ss, item, ';')) {
-            if (Lower(Trim(item)) == want) {
-                return true;
-            }
-        }
-        return false;
+        return !want.empty() && GetConfig().dbHeaders.contains(want);
     }
 
-    // Test 18.10.: which menus are drawn is set in IMenu virtual 0x0E (1.16.244 +0x2551d70, the same
-    // function for every menu). The UI calls it on each menu with the name of the topmost menu that has
-    // flag 0x100 and whether the menu is that one or above it; menus below it get +0xCD = 0 (not drawn).
-    // The hook puts the cursor menu cover up when the data menu is about to be hidden under a sub menu.
-    using Unk0E_t = bool (*)(RE::IMenu*, RE::BSFixedString*, bool);
-    Unk0E_t                  g_unk0EOrig = nullptr;
-
-    bool DataMenuUnk0E(RE::IMenu* self, RE::BSFixedString* top, bool isTop)
+    // IMenu::OnMenuStackChanged (slot 0x0E on DataMenu primary vtable, RE::VTABLE::DataMenu[14] = ID 445429).
+    // The UI calls it on each menu with the name of the topmost flag-0x100 menu and whether this menu is at or above
+    // it; menus below it get +0xCD = 0 (not drawn). Putting the cursor cover up here hides the transition frames.
+    struct DataMenuStackHook
     {
-        // the data menu is about to be hidden under a sub menu: from here on the screen would go black
-        // until the sub menu draws - put the cursor menu cover up (every way into the data menu)
-        // (only for the sub menus shown in the terminal - not the full screen ship menu etc.)
-        if (!isTop && top && top->c_str() && *(reinterpret_cast<std::uint8_t*>(self) + 0xcd) != 0) {
-            const std::string_view t = top->c_str();
-            if (t == "InventoryMenu" || t == "SkillsMenu" || t == "PowersMenu" || t == "BSMissionMenu") {
-                CoverRequest(400);
+        using Fn = bool(RE::IMenu*, RE::BSFixedString*, bool);
+
+        static bool Modified(RE::IMenu* self, RE::BSFixedString* top, bool isTop)
+        {
+            // the data menu is about to be hidden under a sub menu: from here on the screen would go black
+            // until the sub menu draws - put the cursor menu cover up (every way into the data menu)
+            // (only for the sub menus shown in the terminal - not the full screen ship menu etc.)
+            if (!isTop && top && top->c_str() && *(reinterpret_cast<std::uint8_t*>(self) + 0xCD) != 0) {
+                const std::string_view t = top->c_str();
+                if (t == "InventoryMenu" || t == "SkillsMenu" || t == "PowersMenu" || t == "BSMissionMenu") {
+                    CoverRequest(400);
+                }
             }
+            const bool result = Original()(self, top, isTop);
+            RefreshShouldForceWorld();
+            return result;
         }
-        return g_unk0EOrig(self, top, isTop);
-    }
+
+        static REL::THookVFT<Fn>& Original()
+        {
+            (void)REL::FHookStore::GetSingleton();
+            static REL::THookVFT<Fn> hook{ REL::EHookStep::None, RE::VTABLE::DataMenu[14], 0x0E, &Modified };
+            return hook;
+        }
+    };
 
     void InstallDataMenuBelow()
     {
-        if (IniLive(L"bCursorCover", 1) == 0) {
+        if (!GetConfig().cursorCover) {
             return;
         }
-        const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-        const auto slot = base + 0x4c8f360;  // DataMenu vtable + 0x70
-        auto*      cur = reinterpret_cast<std::uintptr_t*>(slot);
-        if (!Readable(cur, 8) || *cur != base + 0x2551d70) {
-            REX::WARN("data menu below: unexpected vtable slot, no hook");
+        if (!InstallHooks<DataMenuStackHook>()) {
+            REX::WARN("data menu below: could not install vtable hook");
             return;
         }
-        g_unk0EOrig = reinterpret_cast<Unk0E_t>(base + 0x2551d70);
-        const auto hook = reinterpret_cast<std::uintptr_t>(&DataMenuUnk0E);
-        REL::WriteSafe(slot, &hook, sizeof(hook));
-        REX::INFO("data menu hook installed");
+        REX::INFO("data menu hook installed (DataMenu vtable ID {}, slot 0x0E)", RE::VTABLE::DataMenu[14].id());
     }
 
     void LogFlags(RE::IMenu* menu)
@@ -1651,8 +1861,7 @@ namespace
             // The engine paints its own full-screen background for the inventory (blue)
             // until the movie draws; bit 24 (set on the data menu) makes it black. Only
             // with the Inventory Menu UI Overhaul, whose layout covers the screen.
-            static const bool invMod = GetModuleHandleW(L"InventoryMenuUIOverhaul.dll") != nullptr;
-            if (inv && invMod) {
+            if (inv && HasInventoryMod()) {
                 menu->SetFlags(0x1000000u);
                 REX::INFO("flags {} changed: +0x1000000 -> {:#010x}", menu->menuName.c_str(), menu->flags);
             }
@@ -1660,8 +1869,7 @@ namespace
     }
 
     // menus whose window layer sits in the child ButtonBar_mc (sealed menu classes that
-    // FFDec cannot rewrite): the bridge functions are attached there, and the world
-    // picture comes from the key press before the menu (the world is gone afterwards)
+    // FFDec cannot rewrite): the bridge functions are attached there
     [[nodiscard]] bool IsChildHooked(const RE::BSFixedString& n)
     {
         return Is(n, "DataMenu") || Is(n, "BSMissionMenu") || Is(n, "PowersMenu");
@@ -1689,18 +1897,7 @@ namespace
         if (Is(menu->menuName, "StatusMenu") || Is(menu->menuName, "SkillsMenu")) {
             return;  // the status page keeps its own background and vignette (the engine's doll is behind it); the skills too
         }
-        std::uint32_t col[3] = { 0x0A171E, 0x081319, 0x060F14 };
-        {
-            const auto ini = (GameDir() / L"Data" / L"SFSE" / L"Plugins" / L"TerminalBgBridge.ini").wstring();
-            wchar_t    buf[64]{};
-            GetPrivateProfileStringW(L"Colors", L"FitScreen", L"", buf, 64, ini.c_str());
-            unsigned a = 0, b = 0, c = 0;
-            if (swscanf_s(buf, L"%x,%x,%x", &a, &b, &c) == 3) {
-                col[0] = a;
-                col[1] = b;
-                col[2] = c;
-            }
-        }
+        const auto& col = GetConfig().fitScreenColors;
         RE::Scaleform::GFx::Value spr, g, m, cols, alphas, ratios;
         root->CreateObject(&spr, "flash.display.Sprite");
         root->CreateObject(&m, "flash.geom.Matrix");
@@ -1735,7 +1932,7 @@ namespace
     }
 
     // The vanilla inventory (without our Inventory Menu UI Overhaul) opened from the terminal data menu:
-    // scaled and moved into the terminal screen by the bridge, the cover shows only frame and picture border
+    // scaled and moved into the terminal screen by the bridge, the cover shows only the frame
     // (test 19.10.). Terminal screen in the 1920 x 1080 layout: x 220, y 110, 1480 x 832.
     // Prompts like in the other terminal menus: bottom right of the screen (their button bar ends 53 px
     // before the screen's right edge, text row 890 px from the top in the 1920 x 1080 layout). The menu's own
@@ -1810,21 +2007,30 @@ namespace
 
     void FitContentTick()
     {
-        auto* menu = g_fitPending.exchange(nullptr);
+        std::optional<FitPending> pending;
+        {
+            std::scoped_lock lock(g_fitPendingMutex);
+            pending = std::exchange(g_fitPending, std::nullopt);
+        }
+        if (!pending) {
+            return;
+        }
+        auto*      ui = RE::UI::GetSingleton();
+        const auto menu = ui ? ui->GetMenu(RE::BSFixedString(pending->name.c_str())) : RE::Scaleform::Ptr<RE::IMenu>{};
         if (!menu || !menu->uiMovie || !menu->menuObj.IsObject()) {
             return;
         }
-        MovePromptsBottomRight(menu, g_fitK, g_fitSw, g_fitSh, g_fitShiftMenu);
-        FitScreenBackground(menu, g_fitShiftMenu);
+        MovePromptsBottomRight(menu.get(), pending->k, pending->sw, pending->sh, pending->shiftMenu);
+        FitScreenBackground(menu.get(), pending->shiftMenu);
     }
 
-    void FitIntoTerminal(RE::IMenu* menu, bool a_prompts = false)
+    void FitIntoTerminal(RE::IMenu* menu, bool prompts = false)
     {
         auto& o = menu->menuObj;
         if (!o.IsObject()) {
             return;
         }
-        double sw = 1920.0, sh = 1080.0;
+        double                    sw = 1920.0, sh = 1080.0;
         RE::Scaleform::GFx::Value stage, v;
         if (o.GetMember("stage", &stage) && stage.IsObject()) {
             if (stage.GetMember("stageWidth", &v) && v.IsNumber() && v.GetNumber() > 100) {
@@ -1840,18 +2046,22 @@ namespace
         // database / status page: left margin (tab bar) 50, right margin 101 px of 1920 in the vanilla layout
         // (measured on the full screen picture 19.10.): move right by half the difference so both are equal
         // ([Live] iFitShiftX, menu pixels, 0 = off)
-        const double shift = a_prompts && Is(menu->menuName, "AlmanacMenu") ? IniLive(L"iFitShiftX", 25) * k : 0.0;
+        const double shift = prompts && Is(menu->menuName, "AlmanacMenu") ? GetConfig().fitShiftX * k : 0.0;
         static_cast<void>(o.SetMember("x", RE::Scaleform::GFx::Value(220.0 / 1920.0 * sw + shift)));
         static_cast<void>(o.SetMember("y", RE::Scaleform::GFx::Value(110.0 / 1080.0 * sh)));
-        if (a_prompts) {
-            // prompts + background are done in the heartbeat behind the menu advance (FitContentTick): this runs on the
-            // loader thread, and touching the movie there while its script machine runs crashed the game
-            // (23.10., Starfield.exe+0x33890C4 on the main thread, right after this line)
-            g_fitK = k;
-            g_fitSw = sw;
-            g_fitSh = sh;
-            g_fitShiftMenu = shift / k;
-            g_fitPending.store(menu);
+        if (Is(menu->menuName, "SkillsMenu")) {
+            // Clip the 3324 px InspectPopup backdrop and offscreen SkillTab panels via DX12
+            // hardware viewport scissor instead of AS3 scrollRect (which forces stencil masking
+            // and crashes on missing DepthStencil_StencilTestLessEqual PSOs at +0x29D1225).
+            SetScissorTarget(menu);
+            if (!g_scissorHookInstalled.load(std::memory_order_relaxed)) {
+                REX::WARN("SkillsMenu fitted without viewport scissor hook; backdrop will not be clipped");
+            }
+        }
+        if (prompts) {
+            // prompts + background are done in the heartbeat on the UI thread (FitContentTick)
+            std::scoped_lock lock(g_fitPendingMutex);
+            g_fitPending = FitPending{ menu->menuName.c_str(), k, sw, sh, shift / k };
         }
         g_frameSession.store(true);
         CoverFrame(true);
@@ -1863,20 +2073,24 @@ namespace
         LogFlags(menu);
         // Vanilla menus that sit in the terminal screen: the inventory (only without our own Inventory Menu UI
         // Overhaul, which has a terminal layer itself) and the database (AlmanacMenu)
-        const bool fitInv = menu && Is(menu->menuName, "InventoryMenu") && GetModuleHandleW(L"InventoryMenuUIOverhaul.dll") == nullptr;
+        const bool fitInv = menu && Is(menu->menuName, "InventoryMenu") && !HasInventoryMod();
         const bool fitDb = menu && menu->menuName.c_str() && IsFitMenu(menu->menuName.c_str());
         // only with "Terminals + menus" (DataMenu in sAddonMenus): with "Terminals only" the data menu family stays vanilla (or
         // another inventory mod such as StarUI) - the frame stayed on the data menu after the fitted inventory closed (23.11.)
-        if ((fitInv || fitDb) && IniLive(L"bVanillaInTerminal", 1) != 0 && IsAddonMenu(RE::BSFixedString("DataMenu"))) {
+        if ((fitInv || fitDb) && GetConfig().vanillaInTerminal && IsAddonMenu(RE::BSFixedString("DataMenu"))) {
             bool dataOpen = false;
             {
-                std::lock_guard lock(g_openMenusMutex);
+                std::scoped_lock lock(g_openMenusMutex);
                 // the database also comes from the star map: in the terminal there too
                 dataOpen = g_openMenus.contains("DataMenu") || (fitDb && g_openMenus.contains("GalaxyStarMapMenu"));
             }
             if (dataOpen) {
                 FitIntoTerminal(menu, fitDb);
+            } else if (Is(menu->menuName, "SkillsMenu")) {
+                ClearScissorTarget();
             }
+        } else if (menu && Is(menu->menuName, "SkillsMenu")) {
+            ClearScissorTarget();
         }
         if (menu && Is(menu->menuName, "DataMenu") && g_quickSub.load() == 3 && menu->menuObj.IsObject()) {
             static_cast<void>(menu->menuObj.SetMember("visible", RE::Scaleform::GFx::Value(false)));
@@ -1900,30 +2114,21 @@ namespace
             REX::INFO("quick ship: data menu and its 3D previews hidden from its first frame");
         }
         if (menu && Is(menu->menuName, "CursorMenu")) {
-            g_cursorMenu.store(menu);
-            CoverAttach(menu, g_coverHosts[1], true);
+            CoverAttach(menu, CoverHosts()[1], true);
         }
         if (menu && Is(menu->menuName, "HUDMessagesMenu")) {
-            CoverAttach(menu, g_coverHosts[0], false);
+            CoverAttach(menu, CoverHosts()[0], false);
         }
         if (menu && (Is(menu->menuName, "InventoryMenu") || (Is(menu->menuName, "SkillsMenu") && !IsFitMenu("SkillsMenu")) ||
                      (Is(menu->menuName, "BarterMenu") && BarterTerminalOn()) ||
                      (Is(menu->menuName, "ContainerMenu") && g_containerTerm.load()))) {
-            g_coverSub.store(menu);
+            SetCoverSubName(menu->menuName.c_str());
         }
         if (!menu || !(Is(menu->menuName, "GenesisTerminalMenu") || Is(menu->menuName, "MissionBoard") || Is(menu->menuName, "ResearchMenu") || IsChildHooked(menu->menuName))) {
             return;
         }
         if (!menu->uiMovie || !menu->uiMovie->asMovieRoot || !menu->menuObj.IsObject()) {
             return;
-        }
-        // start first: the SWF finds "pending" from its very first frame; a picture
-        // the open key already took a moment ago is reused (data menu: the world
-        // is already gone when the movie is created)
-        // The data menu is never captured here: once its movie exists the world
-        // is gone, only the key press before it can take a picture.
-        if (SteadyMs() - g_preAtMs.load() > 1500 && !IsChildHooked(menu->menuName)) {
-            StartCapture();
         }
         auto*                    root = menu->uiMovie->asMovieRoot.get();
         // DataMenu is a sealed class (FFDec cannot rewrite it): the window layer
@@ -1933,15 +2138,15 @@ namespace
         if (IsChildHooked(menu->menuName) || IsAddonMenu(menu->menuName)) {
             RE::Scaleform::GFx::Value child;
             if (!menu->menuObj.GetMember("ButtonBar_mc", &child) || !child.IsObject()) {
-                REX::WARN("DataMenu: ButtonBar_mc not found, no background");
+                REX::WARN("DataMenu: ButtonBar_mc not found, no terminal layer");
                 return;
             }
             host = child;
         }
         RE::Scaleform::GFx::Value fn;
-        root->CreateFunction(&fn, new BgHandler());
-        if (!host.SetMember("TerminalBridgeBg", fn)) {
-            REX::WARN("could not attach TerminalBridgeBg");
+        root->CreateFunction(&fn, new DimHandler());
+        if (!host.SetMember("TerminalBridgeDim", fn)) {
+            REX::WARN("could not attach TerminalBridgeDim");
         }
         RE::Scaleform::GFx::Value testFn;
         root->CreateFunction(&testFn, new TestHandler());
@@ -1969,11 +2174,11 @@ namespace
         if (!c || !*c) {
             return;
         }
-        if (IniLive(L"bMovieOnMain", 1) == 0) {  // old behaviour (on the loader thread) for A/B comparison
+        if (!GetConfig().movieOnMain) {  // old behaviour (on the loader thread) for A/B comparison
             ProcessMovie(menu);
             return;
         }
-        std::lock_guard lock(g_movieMutex);
+        std::scoped_lock lock(g_movieMutex);
         g_movieQueue.push_back({ c, SteadyMs() });
     }
 
@@ -2009,24 +2214,20 @@ namespace
         }
     }
 
-    // ------------------------------------------------------- heartbeat after the menu advance
-    // The SFSE permanent task does NOT run on the main thread in Starfield: it ran on CreationRenderer/BSJobs and touched
-    // HUDMessagesMenu/DataMenu/InventoryMenu/CursorMenu through Scaleform while the game advanced them (ScaleformThreadProbe,
-    // 16.11., main crash suspect). Like InventoryMenuUIOverhaul (and Starmap Cruise) the heartbeat now hangs behind the two
-    // UI_AdvanceActiveMenus calls in UI_UpdateMenus (1.16.244): the original call (the menus' own advance) runs first, our
-    // tick after it returns, never twice at once. The task stays as the fallback if the call sites are not as expected.
-    constexpr std::size_t kAdvanceCallSites[]{ 0x228, 0x2A1 };
-    using AdvanceFn = void* (*)(void*, void*, void*, void*);
-    std::array<AdvanceFn, 2> g_advanceOrig{};
-    std::atomic_flag         g_hbBusy = ATOMIC_FLAG_INIT;
-    Heartbeat                g_heartbeat;
-    bool                     g_hbBefore = true;  // [Live] bHeartbeatBefore: tick before the menus' advance (first frame of a menu is ours)
+    // ------------------------------------------------------- heartbeat around UI_AdvanceActiveMenus
+    // SFSE permanent tasks run on BSJobs workers and overlap IMenu::AdvanceMovie, so the heartbeat
+    // hooks the two UI_AdvanceActiveMenus calls inside UI_UpdateMenus (ID 99438 + 0x228 / + 0x2A1)
+    // using REL::THook (chaining cleanly with OSFUI / InventoryMenuUIOverhaul).
+    std::atomic_flag g_hbBusy = ATOMIC_FLAG_INIT;
+    Heartbeat        g_heartbeat;
+    bool             g_hbBefore = true;  // [Live] bHeartbeatBefore: tick before the menus' advance
 
     void HeartbeatSafe()
     {
         if (g_hbBusy.test_and_set()) {  // the other site is in it
             return;
         }
+        const REX::TScopeExit clearBusy{ [] { g_hbBusy.clear(); } };
         try {
             g_heartbeat.Run();
         } catch (...) {
@@ -2036,44 +2237,78 @@ namespace
                 REX::ERROR("heartbeat threw; it keeps running");
             }
         }
-        g_hbBusy.clear();
     }
 
-    template <std::size_t Index>
-    void* AdvanceThunk(void* a_1, void* a_2, void* a_3, void* a_4)
+    template <std::ptrdiff_t Offset>
+    struct AdvanceHook
     {
-        if (g_hbBefore) {
-            HeartbeatSafe();
+        using Fn = void*(void*, void*, void*, void*);
+
+        static void* Modified(void* a1, void* a2, void* a3, void* a4)
+        {
+            if (g_hbBefore) {
+                HeartbeatSafe();
+            }
+            void* result = Original()(a1, a2, a3, a4);
+            if (!g_hbBefore) {
+                HeartbeatSafe();
+            }
+            RefreshShouldForceWorld();
+            return result;
         }
-        void* result = g_advanceOrig[Index](a_1, a_2, a_3, a_4);
-        if (!g_hbBefore) {
-            HeartbeatSafe();
+
+        static REL::THook<Fn>& Original()
+        {
+            (void)REL::FHookStore::GetSingleton();
+            static REL::THook<Fn> hook{ REL::EHookStep::None, REL::ID(99438), Offset, &Modified };
+            return hook;
         }
-        return result;
-    }
+    };
 
     [[nodiscard]] bool InstallPostAdvanceHeartbeat()
     {
-        g_hbBefore = IniLive(L"bHeartbeatBefore", 1) != 0;
-        const REL::Relocation<std::uintptr_t> updateMenus{ REL::ID(99438) };  // UI_UpdateMenus, 1.16.244
-        const auto                            base = updateMenus.address();
-        for (std::size_t i = 0; i < g_advanceOrig.size(); ++i) {
-            const auto site = base + kAdvanceCallSites[i];
-            if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8) {
-                REX::WARN("heartbeat: no call at UI_UpdateMenus+{:X}, using the task fallback", kAdvanceCallSites[i]);
-                return false;
-            }
-            // InventoryMenuUIOverhaul hooks the same calls: keep its target, both run
-            g_advanceOrig[i] = reinterpret_cast<AdvanceFn>(REL::ASM::CALL5::TARGET(site));
+        g_hbBefore = GetConfig().heartbeatBefore;
+        if (!InstallHooks<AdvanceHook<0x228>, AdvanceHook<0x2A1>>()) {
+            REX::ERROR("heartbeat: could not hook UI_UpdateMenus (ID 99438 +0x228/+0x2A1)");
+            return false;
         }
-        REL::GetTrampoline().write_call<5>(base + kAdvanceCallSites[0], &AdvanceThunk<0>);
-        REL::GetTrampoline().write_call<5>(base + kAdvanceCallSites[1], &AdvanceThunk<1>);
+        g_advanceHookInstalled.store(true, std::memory_order_release);
         REX::INFO("heartbeat: runs {} the menu advance (UI_UpdateMenus)", g_hbBefore ? "before" : "behind");
         return true;
     }
 
+    void InitLiveWorld()
+    {
+        const auto& cfg = GetConfig();
+        g_liveDim = cfg.liveDimAlpha;
+
+        // only menus that sit in the terminal: a full screen menu would show the world around its edges
+        const bool dataMenus = IsAddonMenu(RE::BSFixedString("DataMenu"));
+        const bool barter = BarterTerminalOn();
+        for (const auto& item : cfg.liveWorldMenusRaw) {
+            const bool dataMenu = item == "DataMenu" || item == "BSMissionMenu" || item == "InventoryMenu" || item == "SkillsMenu" || item == "StatusMenu";
+            if ((dataMenu && !dataMenus) || (item == "BarterMenu" && !barter)) {
+                continue;
+            }
+            g_liveMenus.push_back(item);
+        }
+
+        RefreshShouldForceWorld();
+        if (!InstallSubmitFrameHooks()) {
+            REX::ERROR("live world: could not hook the MainSubmitFrame calls, no world behind the modal menus");
+            return;
+        }
+        if (InstallMultiSceneRenderHooks()) {
+            REX::INFO("live world: multi-scene temporal history isolation enabled");
+        } else {
+            REX::WARN("live world: could not install multi-scene history hooks (Menu3D previews may jitter)");
+        }
+        REX::INFO("live world: on ({} modal menus, darkened by {} %)", g_liveMenus.size(), g_liveDim);
+    }
+
     void Start()
     {
+        static_cast<void>(GetConfig());  // load TerminalBgBridge.ini once at startup
         const auto* menus = SFSE::GetMenuInterface();
         if (!menus) {
             throw std::runtime_error("SFSE menu interface is unavailable");
@@ -2082,17 +2317,31 @@ namespace
         if (const auto* messaging = SFSE::GetMessagingInterface()) {
             messaging->RegisterListener([](SFSE::MessagingInterface::Message* msg) {
                 if (msg && msg->type == SFSE::MessagingInterface::kPostDataLoad) {
-                    LoadNewestBg();
+                    g_hasInventoryMod.store(GetModuleHandleW(L"InventoryMenuUIOverhaul.dll") != nullptr, std::memory_order_relaxed);
+                    g_hasSkillsMod.store(GetModuleHandleW(L"SkillsMenuBridge.dll") != nullptr, std::memory_order_relaxed);
+                    g_postDataLoaded.store(true, std::memory_order_release);
+
+                    const auto& cfg = GetConfig();
+                    InitLiveWorld();
+                    if (InstallMenuViewportScissorHook()) {
+                        REX::INFO("terminal viewport scissor hook installed");
+                    } else {
+                        REX::WARN("terminal viewport scissor hook could not be installed");
+                    }
                     InstallDataMenuBelow();
-                    if (IniLive(L"bDelayOpen", 1) != 0) {
+                    if (cfg.delayOpen) {
                         static_cast<void>(InstallAddMessageHook());
                         static_cast<void>(InstallShowDataHook());
                     }
-                    // [Live] bHeartbeatTask=1: test switch, heartbeat as SFSE task again (the pre-17.11 way; not main thread)
-                    if (IniLive(L"bHeartbeatTask", 0) != 0 || !InstallPostAdvanceHeartbeat()) {
+                    // Keep Scaleform heartbeat strictly on the UI thread via UI_UpdateMenus; do not fall
+                    // back to SFSE AddPermanentTask (BSJobs worker) unless explicitly opted in via bHeartbeatTask=1.
+                    if (cfg.heartbeatTask) {
+                        REX::WARN("heartbeat: bHeartbeatTask=1 requested; using SFSE permanent task (off UI thread)");
                         if (const auto* tasks = SFSE::GetTaskInterface()) {
                             tasks->AddPermanentTask(&g_heartbeat);
                         }
+                    } else if (!InstallPostAdvanceHeartbeat()) {
+                        REX::ERROR("heartbeat: disabled because UI_UpdateMenus hooks could not be installed");
                     }
                     if (auto* ui = RE::UI::GetSingleton()) {
                         static MenuEventSink sink;
@@ -2105,9 +2354,6 @@ namespace
     }
 }
 
-// For the other menu mods (Inventory Menu UI Overhaul, Skills Menu Redesign): the world picture of
-// the current menu session. Returns 2 and the file name (under Data\textures\interface) in a_out,
-// 1 while it is being taken, 0 if there is none (then no picture at all - never an older one).
 // 1 if the trader menu runs in the terminal screen ([Live] bTerminalBarter), so a menu mod sets its terminal mode
 extern "C" __declspec(dllexport) int TerminalBarterOn()
 {
@@ -2129,25 +2375,19 @@ extern "C" __declspec(dllexport) int TerminalMenusOn()
     return IsAddonMenu(RE::BSFixedString("DataMenu")) ? 1 : 0;
 }
 
+// Kept for the other menu mods (Inventory Menu UI Overhaul, Skills Menu Redesign), which ask here for a picture of the world
+// behind the menu: there are none any more, the answer is always 0 ("no picture")
 extern "C" __declspec(dllexport) int TerminalBgCurrent(char* a_out, int a_cap)
 {
     if (a_out && a_cap > 0) {
         a_out[0] = '\0';
     }
-    if (g_bgBusy.load()) {
-        return 1;
-    }
-    std::lock_guard lock(g_bgMutex);
-    if (g_bgName.empty() || !a_out || a_cap <= static_cast<int>(g_bgName.size())) {
-        return 0;
-    }
-    std::memcpy(a_out, g_bgName.c_str(), g_bgName.size() + 1);
-    return 2;
+    return 0;
 }
 
 SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
 {
-    SFSE::Init(sfse, { .trampoline = true, .trampolineSize = 64 });
+    SFSE::Init(sfse, { .trampoline = true, .trampolineSize = 512 });  // 9 call hooks + 2 entry hooks (~192 bytes)
     if (sfse->RuntimeVersion() != SFSE::RUNTIME_SF_1_16_244) {
         REX::CRITICAL("Terminal Background Bridge: unsupported runtime {} (requires 1.16.244.0)", sfse->RuntimeVersion().string());
         return false;
