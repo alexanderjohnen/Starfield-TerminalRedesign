@@ -20,6 +20,20 @@ Other callers (loading, main menu, IDs 1016711 and 62816) are not hooked.
 
 The world terminals, `PowersMenu` and `AlmanacMenu` are not modal: there the world is drawn anyway.
 
+## Multi-scene temporal history isolation
+When the live world renders alongside UI Menu3D previews (`PlayerPaperDoll`, `PlanetPreview`, `InventoryWeaponPreview`,
+etc.), the engine executes each scene sequentially in the same `RenderView` with one shared `HistoryTable`. Fullscreen
+`TemporalAA_idTech7` passes overwrite `TAAHistoryColor` and wipe `TAAHistoryData` confidence outside each scene's
+viewport, causing Halton subpixel camera jitter to bleed through on Menu3D previews; menus without menu flag bit 29 also
+leave DLSS/FSR/XeSS enabled across multiple scenes.
+
+Two additional call hooks keep Menu3D previews temporally stable:
+
+| Call | Purpose |
+|---|---|
+| ID 144566 `+0xE8` | Give each secondary scene handle its own engine-constructed `HistoryTable` (`0x68` bytes, evicted after 120 idle frames) |
+| ID 54144 `+0x157` | Request the engine's menu upscaler fallback (`CAS` + `TemporalAA_idTech7`) whenever UI Menu3D scenes append onto a live world scene |
+
 ## Rules for the SWFs
 - Paint nothing outside the tablet frame. The only exception is the darkening (`iLiveDimAlpha`): the addon asks for it
   with `TerminalBridgeDim()`, the cover gets it with `TerminalCoverDim(percent)`.

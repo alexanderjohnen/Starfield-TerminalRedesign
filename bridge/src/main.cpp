@@ -124,6 +124,228 @@ namespace
             SubmitFrameHook<99406, 0xA11>>();
     }
 
+    // ---- multi-scene temporal history isolation (1.16.244) -----------------------------------------
+    // With live world active, WORLD_SCENE (fullscreen) and UI Menu3D scenes (PlayerPaperDoll,
+    // PlanetPreview, WeaponPreview, ...) execute sequentially inside the same RenderView and share
+    // one HistoryTable (parentCtx+0x40). TemporalAA_idTech7 dispatches fullscreen compute passes that
+    // overwrite TAAHistoryColor and TAAHistoryData (clearing confidence to 0 outside each viewport),
+    // so Halton subpixel camera jitter bleeds through on Menu3D scenes. Give each secondary scene
+    // handle its own engine-constructed HistoryTable (0x68 bytes, auto-registered for global resets)
+    // and evict idle tables once the menu closes.
+    class SceneHistoryPool
+    {
+    public:
+        static SceneHistoryPool& Get()
+        {
+            // Intentionally immortal: HistoryTable::Dtor touches renderer state and global vectors
+            // that are torn down before DLL_PROCESS_DETACH.
+            static auto* pool = new SceneHistoryPool();
+            return *pool;
+        }
+
+        [[nodiscard]] void* Resolve(void* historyTable, std::uint32_t sceneHandle)
+        {
+            if (!historyTable || (sceneHandle & kSceneIndexMask) == kSceneIndexMask) {
+                return historyTable;
+            }
+
+            const std::uint32_t curFrame = ReadRenderFrame();
+            std::lock_guard     lock(m_mutex);
+
+            // Nested subgraphs (e.g. UpscaleSubGraph) inside an already-isolated scene pass our
+            // secondary HistoryTable down as parentCtx+0x40; preserve it untouched mid-frame.
+            if (m_ownedTables.contains(historyTable)) {
+                return historyTable;
+            }
+
+            auto& primary = m_primaryByRoot[historyTable];
+            if (!primary.valid || primary.frame != curFrame) {
+                primary.frame = curFrame;
+                primary.sceneHandle = sceneHandle;
+                primary.valid = true;
+                EvictIdleLocked(curFrame);
+                return historyTable;
+            }
+
+            if (primary.sceneHandle == sceneHandle) {
+                return historyTable;
+            }
+
+            const SecondaryKey key{ historyTable, sceneHandle };
+            auto&              slot = m_secondary[key];
+            if (!slot) {
+                slot = std::make_unique<SecondaryEntry>();
+                ConstructHistoryTable(&slot->table);
+                m_ownedTables.insert(&slot->table);
+                slot->lastFrame = curFrame;
+                REX::DEBUG("live world: created isolated HistoryTable for scene {:#x}", sceneHandle);
+            } else if (slot->lastFrame != curFrame) {
+                // Engine frame-end (0x142aa4a8c) clears HistoryTable+0x60 only on the root view's
+                // table; clear it once per new frame here so a one-frame reset does not stick.
+                slot->table.bytes[kResetFlagOffset] = std::byte{ 0 };
+                slot->lastFrame = curFrame;
+            }
+            return &slot->table;
+        }
+
+    private:
+        static constexpr std::size_t   kHistoryTableSize = 0x68;
+        static constexpr std::size_t   kResetFlagOffset = 0x60;
+        static constexpr std::uint32_t kSceneIndexMask = 0x00FFFFFFu;
+        static constexpr std::uint32_t kIdleEvictFrames = 120;
+
+        struct alignas(16) HistoryTableStorage
+        {
+            std::byte bytes[kHistoryTableSize]{};
+        };
+
+        struct PrimaryRecord
+        {
+            std::uint32_t frame{ 0 };
+            std::uint32_t sceneHandle{ 0 };
+            bool          valid{ false };
+        };
+
+        struct SecondaryKey
+        {
+            void*         rootHistory{ nullptr };
+            std::uint32_t sceneHandle{ 0 };
+
+            bool operator==(const SecondaryKey&) const = default;
+        };
+
+        struct SecondaryKeyHash
+        {
+            std::size_t operator()(const SecondaryKey& key) const noexcept
+            {
+                const auto h1 = std::hash<void*>{}(key.rootHistory);
+                const auto h2 = std::hash<std::uint32_t>{}(key.sceneHandle);
+                return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+            }
+        };
+
+        struct SecondaryEntry
+        {
+            HistoryTableStorage table{};
+            std::uint32_t       lastFrame{ 0 };
+        };
+
+        [[nodiscard]] static std::uint32_t ReadRenderFrame() noexcept
+        {
+            static const REL::Relocation<const std::uint32_t*> renderFrame{ REL::ID(883900) };
+            return *renderFrame;
+        }
+
+        static void ConstructHistoryTable(void* storage)
+        {
+            using CtorFn = void* (*)(void*);
+            static const REL::Relocation<CtorFn> ctor{ REL::ID(143913) };
+            ctor(storage);
+        }
+
+        static void DestroyHistoryTable(void* storage)
+        {
+            using DtorFn = void (*)(void*);
+            static const REL::Relocation<DtorFn> dtor{ REL::ID(143914) };
+            dtor(storage);
+        }
+
+        void EvictIdleLocked(std::uint32_t curFrame)
+        {
+            if (m_hasEvictFrame && m_lastEvictFrame == curFrame) {
+                return;
+            }
+            m_lastEvictFrame = curFrame;
+            m_hasEvictFrame = true;
+
+            for (auto it = m_secondary.begin(); it != m_secondary.end();) {
+                if (static_cast<std::uint32_t>(curFrame - it->second->lastFrame) > kIdleEvictFrames) {
+                    const auto sceneHandle = it->first.sceneHandle;
+                    m_ownedTables.erase(&it->second->table);
+                    DestroyHistoryTable(&it->second->table);
+                    it = m_secondary.erase(it);
+                    REX::DEBUG("live world: evicted idle HistoryTable for scene {:#x}", sceneHandle);
+                } else {
+                    ++it;
+                }
+            }
+
+            for (auto it = m_primaryByRoot.begin(); it != m_primaryByRoot.end();) {
+                if (static_cast<std::uint32_t>(curFrame - it->second.frame) > kIdleEvictFrames) {
+                    it = m_primaryByRoot.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+
+        std::mutex                                                                m_mutex;
+        std::unordered_map<void*, PrimaryRecord>                                  m_primaryByRoot;
+        std::unordered_map<SecondaryKey, std::unique_ptr<SecondaryEntry>, SecondaryKeyHash> m_secondary;
+        std::unordered_set<void*>                                                 m_ownedTables;
+        std::uint32_t                                                             m_lastEvictFrame{ 0 };
+        bool                                                                      m_hasEvictFrame{ false };
+    };
+
+    // Call to ChildCtxCtor (ID 144663) inside RenderViewSubGraph::CreateChildCtx (ID 144566 + 0xE8).
+    struct SceneHistoryHook
+    {
+        using Fn = void*(void*, std::uint32_t, std::uint32_t, void*, void*);
+
+        static void* Modified(void* parentCtx, std::uint32_t viewHandle, std::uint32_t sceneHandle, void* resHandle, void* historyTable)
+        {
+            void* isolated = historyTable;
+            try {
+                isolated = SceneHistoryPool::Get().Resolve(historyTable, sceneHandle);
+            } catch (const std::exception& e) {
+                static bool logged = false;
+                if (!logged) {
+                    logged = true;
+                    REX::ERROR("live world: failed to isolate HistoryTable for scene {:#x}: {}", sceneHandle, e.what());
+                }
+            }
+            return Original()(parentCtx, viewHandle, sceneHandle, resHandle, isolated);
+        }
+
+        static REL::THook<Fn>& Original()
+        {
+            static REL::THook<Fn> hook{ REL::EHookStep::None, REL::ID(144566), 0xE8, &Modified };
+            return hook;
+        }
+    };
+
+    // Call to CollectMenu3DScenes (ID 130444) inside Main_SubmitView (ID 54144 + 0x157).
+    // When a UI Menu3D scene renders alongside the live world (sceneList grows from >=1 to >=2),
+    // report the menu upscaler-disable flag (matching vanilla DataMenu/InventoryMenu bit 29) so
+    // DLSS/FSR2/FSR3/XeSS falls back to CAS + TemporalAA_idTech7 instead of skipping DLSS with
+    // unresolved jitter or thrashing one shared upscaler context across scenes.
+    struct Menu3DUpscalerHook
+    {
+        using Fn = bool(void*, std::uint32_t*, void*, float*);
+
+        static bool Modified(void* uiManager, std::uint32_t* sceneList, void* unk3, float* outScale)
+        {
+            const std::uint32_t beforeCount = sceneList ? *sceneList : 0;
+            const bool          disableUpscaler = Original()(uiManager, sceneList, unk3, outScale);
+            const std::uint32_t afterCount = sceneList ? *sceneList : 0;
+            if (beforeCount >= 1 && afterCount > beforeCount) {
+                return true;
+            }
+            return disableUpscaler;
+        }
+
+        static REL::THook<Fn>& Original()
+        {
+            static REL::THook<Fn> hook{ REL::EHookStep::None, REL::ID(54144), 0x157, &Modified };
+            return hook;
+        }
+    };
+
+    [[nodiscard]] bool InstallMultiSceneRenderHooks()
+    {
+        return InstallHooks<SceneHistoryHook, Menu3DUpscalerHook>();
+    }
+
     std::atomic<std::int64_t> g_menuClosedMs{ -100000 };
 
     // Carrier on top: the UI hides every menu below the topmost 0x100 menu, but not the
@@ -1676,6 +1898,11 @@ namespace
             REX::ERROR("live world: could not hook the MainSubmitFrame calls, no world behind the modal menus");
             return;
         }
+        if (InstallMultiSceneRenderHooks()) {
+            REX::INFO("live world: multi-scene temporal history isolation enabled");
+        } else {
+            REX::WARN("live world: could not install multi-scene history hooks (Menu3D previews may jitter)");
+        }
         REX::INFO("live world: on ({} modal menus, darkened by {} %)", g_liveMenus.size(), g_liveDim);
     }
 
@@ -1745,7 +1972,7 @@ extern "C" __declspec(dllexport) int TerminalBgCurrent(char* a_out, int a_cap)
 
 SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
 {
-    SFSE::Init(sfse, { .trampoline = true, .trampolineSize = 128 });  // 6 call hooks, 14 bytes each
+    SFSE::Init(sfse, { .trampoline = true, .trampolineSize = 256 });  // 8 call hooks, 14 bytes each
     if (sfse->RuntimeVersion() != SFSE::RUNTIME_SF_1_16_244) {
         REX::CRITICAL("Terminal Background Bridge: unsupported runtime {} (requires 1.16.244.0)", sfse->RuntimeVersion().string());
         return false;
